@@ -1,6 +1,7 @@
 {
-  "name": "hsk-pilot",
+  "name": "basis",
   "version": "0.1.0",
+  "description": "BASIS: trade the HashKey Exchange vs HSKSwap price gap inside limits enforced on-chain",
   "private": true,
   "type": "module",
   "packageManager": "pnpm@11.25.0",

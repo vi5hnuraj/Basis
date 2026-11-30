@@ -2,7 +2,17 @@
 
 Generated from local installed package.json metadata on 2026-10-26; exact resolution is pinned in `pnpm-lock.yaml`. This is a metadata inventory, not a legal opinion or a claim that every redistribution obligation is discharged. Keep applicable upstream copyright/license/NOTICE files with any redistribution; inspect bundled output and platform-specific optional dependencies in the release environment. Package-declared license expressions can have conditions and exceptions.
 
-**Project source license: not selected.** Do not infer permission to publish this private repository from MIT/SPDX headers in individual files or from dependency licenses. Owner must approve project licensing and public publication separately. No additional project LICENSE is created here.
+**Project source license: MIT** (see `LICENSE`). The original work is © 2026 peterpeter228 (HSK Pilot); additions made for BASIS are © 2026 BASIS contributors, under the same licence. This replaces an earlier line in this file that said no licence had been selected.
+
+## Project provenance (prior art)
+
+| Source | Licence | How it is used here |
+|---|---|---|
+| [HSK Pilot](https://github.com/peterpeter228/hsk-pilot) | MIT, © 2026 peterpeter228 | Base of this repository. Contracts, packages, simulation sandbox and git history come from it. Keep its copyright notice in all copies and substantial portions. |
+| [Atoma](https://github.com/tony-crypt0/atoma-vault) | MIT | Read as a design reference for vault accounting. No Atoma code is included. |
+| [Waypoint](https://github.com/dddgzeth/waypoint-hashkey) | none published | Read only, for ideas. No Waypoint code is included and none may be copied. |
+
+The dependency tables below were generated for HSK Pilot on 2026-10-26 and have not been regenerated for BASIS.
 
 ## Direct dependencies
 
