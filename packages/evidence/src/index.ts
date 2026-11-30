@@ -1,0 +1,239 @@
+import canonicalize from 'canonicalize';
+import { keccak256, toBytes, type Hex } from 'viem';
+import { evaluateEdge, type EdgeDirection, type EdgeResult } from '../../strategy/src/edge.js';
+
+/**
+ * Hash-chained decision evidence.
+ *
+ * Every decision (a trade that was signed, or one that was refused) becomes one record holding the raw inputs
+ * it was made from: the exchange response, the pool state and quote, gas, the parameters, and the result.
+ * A record is canonicalised (RFC 8785), hashed with keccak256, and carries the hash of the record before it.
+ * The hash of the record behind a signed trade is what goes into the trade's `evidenceHash`, so it is
+ * emitted on-chain with the fill and anchors every record before it: editing or deleting any earlier
+ * record changes the hash the chain expects. Anyone holding the records can re-run the edge model and
+ * check each result.
+ *
+ * What this proves: the log was not edited after the trade, and each result follows from the recorded
+ * inputs. It does not prove the recorded exchange snapshot was true; that part is attested by the operator.
+ */
+export const GENESIS: Hex = `0x${'0'.repeat(64)}`;
+
+export interface GapEvidenceInput {
+  decidedAtMs: number;
+  chainId: number;
+  block: { number: string; hash: Hex; timestamp: number };
+  pool: { address: string; fee: number; sqrtPriceX96: string; tick: number; liquidity: string };
+  gasPriceWei: bigint;
+  exchange: {
+    venue: string;
+    symbol: string;
+    source: string;
+    fetchedAtMs: number;
+    bookChangedAtMs: number;
+    bidWad: bigint;
+    askWad: bigint;
+    bidQty: string;
+    askQty: string;
+    /** The parsed response body exactly as received. */
+    raw: unknown;
+  };
+  quote: { direction: EdgeDirection; amountInRaw: bigint; poolOutRaw: bigint; quoter: string };
+  params: { minNetEdgeBps: number; safetyBufferBps: number; maxQuoteSlippageBps: number; gasUnits: bigint };
+  decision: { action: 'SIGN' | 'REFUSE'; reasonCode: string };
+}
+
+export interface GapEvidenceResult {
+  impliedOutRaw: string;
+  grossBps: string;
+  gasQuoteRaw: string;
+  gasBps: string;
+  netBps: string;
+  edgeFloorRaw: string;
+  guardLowerBoundRaw: string;
+  minOutRaw: string | null;
+  action: 'TRADE' | 'HOLD';
+  reason: string;
+}
+
+/** Plain JSON: every bigint is a decimal string. */
+export interface GapEvidence {
+  schema: 'basis-gap-evidence/1';
+  seq: number;
+  prev: Hex;
+  decidedAtMs: number;
+  chainId: number;
+  block: { number: string; hash: Hex; timestamp: number };
+  pool: GapEvidenceInput['pool'];
+  gasPriceWei: string;
+  exchange: Omit<GapEvidenceInput['exchange'], 'bidWad' | 'askWad'> & { bidWad: string; askWad: string };
+  quote: { direction: EdgeDirection; amountInRaw: string; poolOutRaw: string; quoter: string };
+  params: { minNetEdgeBps: number; safetyBufferBps: number; maxQuoteSlippageBps: number; gasUnits: string };
+  /** null when the edge model rejected the inputs themselves (for example a crossed book). */
+  result: GapEvidenceResult | null;
+  decision: GapEvidenceInput['decision'];
+}
+
+export function canonicalJson(value: unknown): string {
+  const c = canonicalize(value);
+  if (typeof c !== 'string') throw Error('EVIDENCE_NOT_CANONICAL');
+  return c;
+}
+
+export const evidenceHash = (e: GapEvidence): Hex => keccak256(toBytes(canonicalJson(e)));
+
+const toResult = (r: EdgeResult): GapEvidenceResult => ({
+  impliedOutRaw: r.impliedOutRaw.toString(),
+  grossBps: r.grossBps.toString(),
+  gasQuoteRaw: r.gasQuoteRaw.toString(),
+  gasBps: r.gasBps.toString(),
+  netBps: r.netBps.toString(),
+  edgeFloorRaw: r.edgeFloorRaw.toString(),
+  guardLowerBoundRaw: r.guardLowerBoundRaw.toString(),
+  minOutRaw: r.minOutRaw === null ? null : r.minOutRaw.toString(),
+  action: r.action,
+  reason: r.reason,
+});
+
+const edgeOf = (e: {
+  direction: EdgeDirection;
+  amountInRaw: bigint;
+  poolOutRaw: bigint;
+  bidWad: bigint;
+  askWad: bigint;
+  gasUnits: bigint;
+  gasPriceWei: bigint;
+  params: { minNetEdgeBps: number; safetyBufferBps: number; maxQuoteSlippageBps: number };
+}): EdgeResult | null => {
+  try {
+    return evaluateEdge({
+      direction: e.direction,
+      amountInRaw: e.amountInRaw,
+      poolOutRaw: e.poolOutRaw,
+      exchange: { bidWad: e.bidWad, askWad: e.askWad },
+      gasUnits: e.gasUnits,
+      gasPriceWei: e.gasPriceWei,
+      params: e.params,
+    });
+  } catch (err) {
+    if (err instanceof Error && err.message === 'EDGE_INPUT_INVALID') return null;
+    throw err;
+  }
+};
+
+/** Builds one record, computing its result with the same edge model the strategy and risk checks use. */
+export function buildGapEvidence(input: GapEvidenceInput, prev: Hex, seq: number): { evidence: GapEvidence; hash: Hex } {
+  const edge = edgeOf({
+    direction: input.quote.direction,
+    amountInRaw: input.quote.amountInRaw,
+    poolOutRaw: input.quote.poolOutRaw,
+    bidWad: input.exchange.bidWad,
+    askWad: input.exchange.askWad,
+    gasUnits: input.params.gasUnits,
+    gasPriceWei: input.gasPriceWei,
+    params: input.params,
+  });
+  const evidence: GapEvidence = {
+    schema: 'basis-gap-evidence/1',
+    seq,
+    prev,
+    decidedAtMs: input.decidedAtMs,
+    chainId: input.chainId,
+    block: input.block,
+    pool: input.pool,
+    gasPriceWei: input.gasPriceWei.toString(),
+    exchange: { ...input.exchange, bidWad: input.exchange.bidWad.toString(), askWad: input.exchange.askWad.toString() },
+    quote: {
+      direction: input.quote.direction,
+      amountInRaw: input.quote.amountInRaw.toString(),
+      poolOutRaw: input.quote.poolOutRaw.toString(),
+      quoter: input.quote.quoter,
+    },
+    params: {
+      minNetEdgeBps: input.params.minNetEdgeBps,
+      safetyBufferBps: input.params.safetyBufferBps,
+      maxQuoteSlippageBps: input.params.maxQuoteSlippageBps,
+      gasUnits: input.params.gasUnits.toString(),
+    },
+    result: edge === null ? null : toResult(edge),
+    decision: input.decision,
+  };
+  return { evidence, hash: evidenceHash(evidence) };
+}
+
+/** Re-runs the edge model on a record's recorded inputs and compares it with the recorded result. */
+export function recomputeEdge(e: GapEvidence): { ok: boolean; mismatches: string[] } {
+  let edge: EdgeResult | null;
+  try {
+    edge = edgeOf({
+      direction: e.quote.direction,
+      amountInRaw: BigInt(e.quote.amountInRaw),
+      poolOutRaw: BigInt(e.quote.poolOutRaw),
+      bidWad: BigInt(e.exchange.bidWad),
+      askWad: BigInt(e.exchange.askWad),
+      gasUnits: BigInt(e.params.gasUnits),
+      gasPriceWei: BigInt(e.gasPriceWei),
+      params: e.params,
+    });
+  } catch {
+    return { ok: false, mismatches: ['malformed_numbers'] };
+  }
+  if (edge === null) return e.result === null ? { ok: true, mismatches: [] } : { ok: false, mismatches: ['result'] };
+  if (e.result === null) return { ok: false, mismatches: ['result'] };
+
+  const want = toResult(edge);
+  const mismatches = (Object.keys(want) as (keyof GapEvidenceResult)[]).filter((k) => e.result![k] !== want[k]);
+  return { ok: mismatches.length === 0, mismatches };
+}
+
+export type ChainCheck =
+  | { ok: true; head: Hex }
+  | { ok: false; brokenAt: number; reason: 'SEQ_MISMATCH' | 'PREV_MISMATCH' };
+
+/**
+ * Checks that records are consecutive and each carries the hash of the one before it. `start` is where the
+ * first record must attach: GENESIS and 0 for a complete log, or a hash taken from an on-chain event.
+ */
+export function verifyChain(list: GapEvidence[], start: { prev: Hex; seq: number }): ChainCheck {
+  let expectedPrev = start.prev;
+  let expectedSeq = start.seq;
+  for (let i = 0; i < list.length; i++) {
+    const e = list[i]!;
+    if (e.seq !== expectedSeq) return { ok: false, brokenAt: i, reason: 'SEQ_MISMATCH' };
+    if (e.prev !== expectedPrev) return { ok: false, brokenAt: i, reason: 'PREV_MISMATCH' };
+    expectedPrev = evidenceHash(e);
+    expectedSeq++;
+  }
+  return { ok: true, head: expectedPrev };
+}
+
+export interface LogCheck {
+  ok: boolean;
+  records: number;
+  head: Hex;
+  problems: string[];
+}
+
+/** Verifies a JSONL evidence log: parses it, checks the chain, and recomputes every edge. */
+export function verifyEvidenceLog(text: string, start?: { prev: Hex; seq: number }): LogCheck {
+  const problems: string[] = [];
+  const records: GapEvidence[] = [];
+  text.split(/\r?\n/).forEach((line, i) => {
+    if (!line.trim()) return;
+    try {
+      records.push(JSON.parse(line) as GapEvidence);
+    } catch {
+      problems.push(`line ${i + 1}: not valid JSON`);
+    }
+  });
+
+  const from = start ?? { prev: records[0]?.prev ?? GENESIS, seq: records[0]?.seq ?? 0 };
+  const chain = verifyChain(records, from);
+  if (!chain.ok) problems.push(`record ${chain.brokenAt}: chain broken (${chain.reason})`);
+  records.forEach((r, i) => {
+    const check = recomputeEdge(r);
+    if (!check.ok) problems.push(`record ${i}: edge does not recompute (${check.mismatches.join(', ')})`);
+  });
+
+  const head = chain.ok ? chain.head : records.length > 0 ? evidenceHash(records[records.length - 1]!) : from.prev;
+  return { ok: problems.length === 0, records: records.length, head, problems };
+}

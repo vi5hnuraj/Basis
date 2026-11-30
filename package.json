@@ -17,6 +17,7 @@
     "doctor": "node --import tsx scripts/doctor.ts",
     "chain:preflight": "node --import tsx scripts/chain-preflight.ts",
     "record:market": "node --import tsx scripts/record-market.ts",
+    "verify:evidence": "node --import tsx scripts/verify-evidence.ts",
     "test:contracts": "bash contracts/script/forge-local.sh test",
     "build:contracts": "bash contracts/script/forge-local.sh build",
     "build:server": "node scripts/build-server.mjs",
