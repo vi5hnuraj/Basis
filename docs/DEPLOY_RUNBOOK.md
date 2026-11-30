@@ -59,7 +59,7 @@ forge script script/Deploy.s.sol:Deploy --rpc-url https://mainnet.hsk.xyz --acco
 The Guard is created **paused**. The script prints `guard: address 0x...`. Keep it, and commit
 `contracts/broadcast/Deploy.s.sol/177/run-latest.json` (it holds the deploy transaction hash, no secrets).
 
-Verify the source on Blockscout (**not yet run**; HSK Pilot's own verification was a partial match because the
+Verify the source on Blockscout (**not yet run**; expect a partial match, because the
 build uses `bytecode_hash = none`):
 
 ```powershell

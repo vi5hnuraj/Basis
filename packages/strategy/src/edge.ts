@@ -20,7 +20,7 @@
  * Rounding is conservative everywhere: the benchmark rounds up, the gross edge rounds down, costs round up,
  * so an off-by-one can only block a trade, never allow one.
  */
-export const GUARD_EXECUTE_GAS_ESTIMATE = 290_000n; // measured 253,105 on HSK Pilot's mainnet SELL, +15% (its estimateGas ran 15% over)
+export const GUARD_EXECUTE_GAS_ESTIMATE = 290_000n; // measured 253,105 on a mainnet SELL through this guard code, +15% (estimateGas ran 15% over)
 
 export type EdgeDirection = 'BUY' | 'SELL';
 

@@ -35,7 +35,7 @@ const port=reserver.address().port;await new Promise(r=>reserver.close(r));
 const rpc=`http://127.0.0.1:${port}`;
 const anvil=spawn(resolveFoundry('anvil'),['--host','127.0.0.1','--port',String(port),'--chain-id','31337','--silent'],{stdio:['ignore','ignore','pipe']});
 let startupError='';anvil.stderr.on('data',d=>startupError+=d.toString());
-const chain=defineChain({id:31337,name:'HSK Pilot ephemeral local SIMULATION',nativeCurrency:{name:'Synthetic Ether',symbol:'ETH',decimals:18},rpcUrls:{default:{http:[rpc]}}});
+const chain=defineChain({id:31337,name:'BASIS ephemeral local SIMULATION',nativeCurrency:{name:'Synthetic Ether',symbol:'ETH',decimals:18},rpcUrls:{default:{http:[rpc]}}});
 const publicClient=createPublicClient({chain,transport:http(rpc,{retryCount:0,timeout:1000})});
 const startedAt=new Date().toISOString();
 const schema=`hsk_anvil_${randomUUID().replaceAll('-','')}`;
