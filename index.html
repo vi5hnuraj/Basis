@@ -1,0 +1,378 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>BASIS — Trade the gap between HashKey Exchange and HSKSwap</title>
+<meta name="description" content="An AI agent that arbitrages the price gap between HashKey Exchange and HSKSwap, with an on-chain profit floor that reverts unprofitable fills." />
+<link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+
+<header class="nav">
+  <div class="wrap nav-inner">
+    <a class="brand" href="#top">
+      <span class="mark" aria-hidden="true"></span>
+      <span>BASIS</span>
+      <span class="tag">Track 1</span>
+    </a>
+    <nav class="nav-links">
+      <a href="#how">How it works</a>
+      <a href="#agent">Live agent</a>
+      <a href="#vault">Earn</a>
+      <a href="#why">Why HashKey</a>
+      <a href="#evidence">Evidence</a>
+    </nav>
+    <a class="btn btn-ghost" href="#agent">Run the agent</a>
+  </div>
+</header>
+
+<div class="ticker" id="ticker">
+  <div class="wrap ticker-inner">
+    <div class="t-item"><span class="t-label" id="tkExLabel">WHSK/USDT · HashKey Exchange</span><span class="t-val" id="tkEx">—</span></div>
+    <div class="t-sep"></div>
+    <div class="t-item"><span class="t-label" id="tkPoolLabel">WHSK/USDT · HSKSwap</span><span class="t-val" id="tkPool">—</span></div>
+    <div class="t-sep"></div>
+    <div class="t-item"><span class="t-label">Gap</span><span class="t-val" id="tkGap">—</span></div>
+    <div class="t-sep"></div>
+    <div class="t-item"><span class="t-label">Net after costs</span><span class="t-val" id="tkNet">—</span></div>
+    <div class="t-status"><span class="dot" id="statusDot"></span><span id="statusText">running</span></div>
+  </div>
+</div>
+
+<main id="top">
+
+  <section class="hero">
+    <div class="wrap hero-grid">
+      <div class="hero-copy">
+        <p class="eyebrow">HSK Chain Horizon Hackathon · Seoul · Track 1 — AI Agent Trading</p>
+        <h1>Trade the gap between HashKey’s exchange and HashKey’s DEX.</h1>
+        <p class="lede">
+          BASIS reads the exchange mark price and the HSKSwap pool, subtracts pool fee, exchange fee,
+          gas and slippage, and fills only when the net edge is positive. Every trade carries a
+          profit floor: if it would not earn, the contract reverts.
+        </p>
+        <div class="hero-actions">
+          <a class="btn btn-solid" href="#agent">Run the agent</a>
+          <a class="btn btn-ghost" href="#how">How it decides</a>
+        </div>
+        <dl class="hero-meta">
+          <div><dt>Venue A</dt><dd>HashKey Exchange mark</dd></div>
+          <div><dt>Venue B</dt><dd id="heroVenueB">HSKSwap WHSK/USDT</dd></div>
+          <div><dt>Enforcement</dt><dd>On-chain, per trade</dd></div>
+        </dl>
+      </div>
+
+      <aside class="hero-card" aria-label="Live gap">
+        <div class="card-head">
+          <span>Basis monitor · <span id="heroPair">WHSK/USDT</span></span>
+          <span class="badge">SIMULATED FEED</span>
+        </div>
+        <div class="big-gap">
+          <span class="big-num" id="heroGap">+0</span><span class="unit">bps</span>
+        </div>
+        <p class="small muted" id="heroRoute">Pool → Exchange</p>
+        <div class="meter" aria-hidden="true"><div class="meter-fill" id="heroMeter"></div><div class="meter-mid"></div></div>
+        <div class="mini-grid">
+          <div><span class="k">Exchange</span><span class="v" id="heroEx">—</span></div>
+          <div><span class="k">Pool</span><span class="v" id="heroPool">—</span></div>
+          <div><span class="k">Costs</span><span class="v" id="heroCost">—</span></div>
+          <div><span class="k">Net edge</span><span class="v" id="heroNet">—</span></div>
+        </div>
+        <p class="footnote">Prices are modelled locally for this demo — no live exchange data is fetched.</p>
+      </aside>
+    </div>
+  </section>
+
+  <section class="section" id="how">
+    <div class="wrap">
+      <div class="sec-head">
+        <h2>Four steps, one hundred milliseconds.</h2>
+        <p class="muted">No direction guessing. The agent never asks whether HSK goes up — only whether the same asset is momentarily two different prices.</p>
+      </div>
+      <div class="steps steps-four">
+        <article class="step">
+          <span class="step-n">01</span>
+          <h3>Read both venues</h3>
+          <p>Exchange mark price and HSKSwap reserves, polled each second. The reference price never touches a third-party oracle.</p>
+        </article>
+        <article class="step">
+          <span class="step-n">02</span>
+          <h3>Price the trade, not the token</h3>
+          <p>Gap in basis points, minus 30 bps pool fee, 10 bps exchange fee, gas and realised slippage. The remainder is the only number that matters.</p>
+        </article>
+        <article class="step">
+          <span class="step-n">03</span>
+          <h3>Swear, then settle</h3>
+          <p>Before the swap the agent records its prediction on-chain: direction, expected edge, reference price, expiry. After the fill the contract grades it — a miss halves what the agent may risk next.</p>
+        </article>
+        <article class="step">
+          <span class="step-n">04</span>
+          <h3>Fill, or revert</h3>
+          <p><code>amountOutMin</code> is set to a profit floor. If the pool moves against the trade, the swap reverts instead of filling at a loss.</p>
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <section class="section section-agent" id="agent">
+    <div class="wrap">
+      <div class="sec-head">
+        <h2>The agent, running.</h2>
+        <p class="muted">Change the limits in plain English on the right. The policy applies to the next decision — and to the contract.</p>
+      </div>
+
+      <div class="agent-grid">
+
+        <div class="col">
+          <div class="card">
+            <div class="card-head">
+              <span>Market</span>
+              <span class="badge" id="feedBadge">LOCAL SIMULATION</span>
+            </div>
+            <div class="quote-row">
+              <div class="quote">
+                <span class="q-label" id="qExLabel">WHSK/USDT · Exchange</span>
+                <span class="q-price" id="qEx">—</span>
+                <span class="q-sub" id="qExSub">mark price</span>
+              </div>
+              <div class="quote">
+                <span class="q-label" id="qPoolLabel">WHSK/USDT · HSKSwap</span>
+                <span class="q-price" id="qPool">—</span>
+                <span class="q-sub" id="qPoolSub">pool mid</span>
+              </div>
+            </div>
+            <div class="spread-strip">
+              <div class="spread-cell"><span class="k">Gap</span><span class="v" id="qGap">—</span></div>
+              <div class="spread-cell"><span class="k">Est. cost</span><span class="v" id="qCost">—</span></div>
+              <div class="spread-cell"><span class="k">Net edge</span><span class="v" id="qNet">—</span></div>
+              <div class="spread-cell"><span class="k">Route</span><span class="v" id="qRoute">—</span></div>
+            </div>
+          </div>
+
+          <div class="card card-decision">
+            <div class="card-head"><span>Latest decision</span><span class="cap" id="decTime">—</span></div>
+            <div class="decision">
+              <span class="dec-mark" id="decMark" aria-hidden="true"></span>
+              <div>
+                <h3 class="dec-title" id="decTitle">Waiting for a gap</h3>
+                <p class="dec-body" id="decBody">The agent is watching both venues. Nothing fires until the gap covers the cost of trading it.</p>
+                <p class="dec-meta" id="decMeta"></p>
+              </div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <span>Execution log</span>
+              <select id="logFilter" aria-label="Filter execution log">
+                <option value="ALL">All</option>
+                <option value="FILLED">Filled</option>
+                <option value="REVERTED">Reverted</option>
+                <option value="SKIPPED">Skipped</option>
+                <option value="EXITED">Exited</option>
+                <option value="STOPPED">Stopped</option>
+              </select>
+            </div>
+            <div class="table-wrap">
+              <table class="log">
+                <thead>
+                  <tr><th>Time</th><th>Route</th><th>Size</th><th>Gap</th><th>Swore</th><th>Net</th><th>Status</th></tr>
+                </thead>
+                <tbody id="logBody">
+                  <tr class="empty"><td colspan="7">No decisions yet — the agent starts on load.</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+        <div class="col col-side">
+          <div class="card">
+            <div class="card-head"><span>Session</span><span class="badge" id="runBadge">RUNNING</span></div>
+            <div class="stats">
+              <div class="stat">
+                <span class="k">Net PnL</span>
+                <span class="v" id="netPnl">0.0000</span><span class="u">USDT</span>
+              </div>
+              <div class="stat">
+                <span class="k">Filled / reverted</span>
+                <span class="v" id="fillRevert">0 / 0</span>
+              </div>
+              <div class="stat">
+                <span class="k">Size budget</span>
+                <span class="v" id="sizeBudget">100%</span>
+              </div>
+              <div class="stat">
+                <span class="k">Sworn accuracy</span>
+                <span class="v" id="accuracy">—</span>
+              </div>
+            </div>
+            <svg class="equity" id="equity" viewBox="0 0 300 80" preserveAspectRatio="none" aria-label="Net PnL curve">
+              <line x1="0" y1="40" x2="300" y2="40" class="eq-mid"></line>
+              <polyline id="eqLine" points="" fill="none"></polyline>
+            </svg>
+            <div class="row-btns">
+              <button class="btn btn-solid btn-sm" id="pauseBtn">Pause</button>
+              <button class="btn btn-ghost btn-sm" id="evidenceBtn">Evidence JSON</button>
+            </div>
+            <div class="row-btns">
+              <button class="btn btn-warn btn-sm" id="crashBtn">Simulate a pool crash →</button>
+            </div>
+            <p class="crash-note" id="crashNote">Drops the pool 2.5% under the entry while a position is open. Watch who is allowed to close it.</p>
+          </div>
+
+          <div class="card card-policy">
+            <div class="card-head"><span>Set the boundaries</span><span class="cap">CHAT → POLICY</span></div>
+            <div class="pill-row">
+              <span class="pill">pair <b id="pillPair">WHSK/USDT</b></span>
+              <span class="pill">net edge ≥ <b id="pillEdge">25</b> bps</span>
+              <span class="pill">max <b id="pillSize">2</b> USDT · budget <b id="pillBudget">100</b>%</span>
+              <span class="pill">stop at <b id="pillDD">5</b>% drawdown</span>
+              <span class="pill">daily loss stop <b id="pillDay">2</b>%</span>
+            </div>
+            <form id="commandForm" class="command">
+              <label class="sr-only" for="commandInput">Policy command</label>
+              <textarea id="commandInput" rows="3" placeholder="what's my pnl? · trade WETH · only trade gaps over 40 bps; max 2 USDT per trade"></textarea>
+              <button class="btn btn-solid btn-sm" type="submit">Apply</button>
+            </form>
+            <p class="reply" id="reply">Ask “what’s my pnl?”, “what’s my position?”, or “switch target to WBTC/USDT”. Policy still works: “max 1 USDT per trade”, “stop at 3% drawdown”.</p>
+            <div class="presets presets-ask" aria-label="Example commands">
+              <button class="chip chip-ask" type="button" data-ask="what's my pnl?">What's my PnL?</button>
+              <button class="chip chip-ask" type="button" data-ask="what's my position?">What's my position?</button>
+              <button class="chip chip-ask" type="button" data-ask="what's my accuracy?">What's my accuracy?</button>
+              <button class="chip chip-ask" type="button" data-ask="trade WETH">Trade WETH</button>
+              <button class="chip chip-ask" type="button" data-ask="switch target to WBTC/USDT">Trade WBTC</button>
+              <button class="chip chip-ask" type="button" data-ask="switch back to WHSK">Back to WHSK</button>
+            </div>
+            <div class="presets">
+              <button class="chip" data-preset="conservative">Conservative</button>
+              <button class="chip" data-preset="balanced">Balanced</button>
+              <button class="chip" data-preset="aggressive">Aggressive</button>
+            </div>
+          </div>
+
+          <div class="card card-dark" id="evidence">
+            <span class="badge">INSPECT, DON’T TRUST</span>
+            <h3>A record for every result.</h3>
+            <p>Every decision is logged with its gap, modelled cost and outcome. Download the session as JSON and recompute the edge yourself.</p>
+            <button class="btn btn-solid btn-sm" id="evidenceBtn2">Download evidence JSON</button>
+          </div>
+        </div>
+
+      </div>
+
+      <div class="receipts" id="receipts">
+        <div class="r-head">
+          <span class="g-key">RECEIPT CHAIN · head</span>
+          <span class="r-hash" id="receiptHead">0x0000000000000000</span>
+        </div>
+        <div class="r-list" id="receiptList">
+          <span class="r-empty">No settled notes yet. Every fill and exit chains a receipt.</span>
+        </div>
+        <p class="r-foot">Each hash includes the previous one, so editing an old outcome breaks every hash after it. Live contract: <code>keccak256(prev, noteId, realised, missed, time)</code>.</p>
+      </div>
+
+      <div class="guarantees">
+        <div class="guarantee">
+          <span class="g-key">PROFIT FLOOR</span>
+          <p><code>amountOutMin</code> is computed from the fair price and the required edge. If the pool cannot deliver it, the swap reverts instead of filling at a loss.</p>
+        </div>
+        <div class="guarantee">
+          <span class="g-key">STOP ANYONE CAN PULL</span>
+          <p>If the pool falls below the last fair price by the stop distance, <strong>any address</strong> can call <code>emergencyExit()</code> and the contract sells the inventory itself. The agent does not have to be online, or honest, for the stop to happen.</p>
+          <button class="g-try" id="crashBtn2">Try it →</button>
+        </div>
+        <div class="guarantee">
+          <span class="g-key">CHAINED RECEIPTS</span>
+          <p>Every settled prediction is hashed with the previous receipt. Editing one outcome breaks every hash after it, so the track record cannot be quietly rewritten.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="section" id="vault">
+    <div class="wrap">
+      <div class="sec-head">
+        <h2>Deposit USDT. Earn the basis.</h2>
+        <p class="muted">BASIS is a vault, not a bot you have to run. Depositors supply USDT, the agent trades the gap, and the profit is split at settlement.</p>
+      </div>
+      <div class="vault-grid">
+        <div class="card">
+          <div class="card-head"><span>Vault terms</span><span class="badge">CHAIN 177</span></div>
+          <div class="terms">
+            <div class="term"><span class="k">Performance fee</span><span class="v">20%</span><p>Only on a new high-water mark. No fee on losses being recovered.</p></div>
+            <div class="term"><span class="k">Exit fee</span><span class="v">0.5%</span><p>Charged once, on the way out. Deposits are free.</p></div>
+            <div class="term"><span class="k">Withdrawals</span><span class="v">Epoch</span><p>Queued and settled together, so one large exit cannot drain the pool at everyone else's price.</p></div>
+            <div class="term"><span class="k">Losses</span><span class="v">Pro rata</span><p>A reported loss is shared through the shortfall index, not won by whoever claims first.</p></div>
+            <div class="term"><span class="k">Stop loss</span><span class="v">Trustless</span><p>When the pool breaks the stop distance, anyone can force the exit on-chain — not just the agent.</p></div>
+            <div class="term"><span class="k">Audit trail</span><span class="v">Hash-chained</span><p>Each settled decision links to the previous receipt, so the record cannot be edited after the fact.</p></div>
+          </div>
+        </div>
+        <div class="card calc">
+          <div class="card-head"><span>What a depositor would earn</span><span class="cap">ILLUSTRATIVE</span></div>
+          <label class="range">
+            <span>Deposit <b id="vAmountOut">1,000 USDT</b></span>
+            <input type="range" id="vAmount" min="100" max="50000" step="100" value="1000" />
+          </label>
+          <label class="range">
+            <span>Gross basis captured <b id="vAprOut">18%</b> a year</span>
+            <input type="range" id="vApr" min="4" max="40" step="1" value="18" />
+          </label>
+          <div class="calc-out">
+            <div><span class="k">Gross profit</span><span class="v" id="vGross">—</span></div>
+            <div><span class="k">Protocol fee · 20%</span><span class="v" id="vFee">—</span></div>
+            <div><span class="k">Your net</span><span class="v pos" id="vNet">—</span></div>
+            <div><span class="k">Net return</span><span class="v" id="vNetPct">—</span></div>
+          </div>
+          <p class="footnote">Assumes the agent captures the stated gross basis. Fees and slippage are modelled, not guaranteed; a year of trading is a scenario, not a forecast.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="section" id="why">
+    <div class="wrap">
+      <div class="sec-head">
+        <h2>Why this trade exists only here.</h2>
+        <p class="muted">Arbitrage needs two prices for one asset, owned by the same operator, settled without a bridge. HashKey is the only venue in this ecosystem that supplies both.</p>
+      </div>
+      <div class="steps steps-three">
+        <article class="step">
+          <h3>One operator, two books</h3>
+          <p>The exchange order book and the on-chain pool are priced independently, so they diverge. That divergence is not a market inefficiency to be corrected by someone else — it is the product.</p>
+        </article>
+        <article class="step">
+          <h3>No bridge, no custody</h3>
+          <p>The hedge leg prices on the exchange; the executable leg settles on HSK Chain. There is no wrapped-asset hop between them and no third-party oracle in the decision path.</p>
+        </article>
+        <article class="step">
+          <h3>Risk lives in the contract</h3>
+          <p>Size, frequency, slippage and drawdown are enforced by the session contract, so a persuasive prompt cannot talk the agent past a limit it was not given.</p>
+        </article>
+      </div>
+      <div class="prior">
+        <p class="muted small">Deterministic on-chain session guardrails, pre-trade prediction accountability, and high-water-mark vault accounting — enforced on HSK Chain Mainnet (Chain ID 177) against the live <code>WHSK/USDT</code> pool. Arbitrage needs two prices for one asset, owned by the same operator, settled without a bridge; HashKey supplies both, and BASIS prices the gap between them.</p>
+      </div>
+    </div>
+  </section>
+
+</main>
+
+<footer class="foot">
+  <div class="wrap foot-inner">
+    <div>
+      <p class="foot-brand">BASIS</p>
+      <p class="small muted">AI agent trading · HSK Chain Horizon Hackathon, Seoul · Track 1</p>
+    </div>
+    <div class="foot-meta">
+      <p class="small muted">Chain ID 177 · HSK mainnet</p>
+      <p class="small muted">Demo prices are simulated locally. No funds move on this page.</p>
+      <p class="small muted">Session guardrails, prediction grading and vault accounting written for BASIS · contracts on chain 177</p>
+    </div>
+  </div>
+</footer>
+
+<script src="app.js"></script>
+</body>
+</html>
