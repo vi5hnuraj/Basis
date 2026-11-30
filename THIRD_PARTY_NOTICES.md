@@ -9,10 +9,8 @@ Generated from local installed package.json metadata on 2026-10-26; exact resolu
 | Source | Licence | How it is used here |
 |---|---|---|
 | [HSK Pilot](https://github.com/peterpeter228/hsk-pilot) | MIT, © 2026 peterpeter228 | Base of this repository. Contracts, packages, simulation sandbox and git history come from it. Keep its copyright notice in all copies and substantial portions. |
-| [Atoma](https://github.com/tony-crypt0/atoma-vault) | MIT | Read as a design reference for vault accounting. No Atoma code is included. |
-| [Waypoint](https://github.com/dddgzeth/waypoint-hashkey) | none published | Read only, for ideas. No Waypoint code is included and none may be copied. |
 
-The dependency tables below were generated for HSK Pilot on 2026-10-26 and have not been regenerated for BASIS.
+The dependency tables below were generated on 2026-10-26 and have not been regenerated since.
 
 ## Direct dependencies
 
