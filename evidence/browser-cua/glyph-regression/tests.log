@@ -1,0 +1,9 @@
+
+ RUN  v5.0.5 /workspace/scratch/c01bd6fe117d/external
+
+
+ Test Files  12 passed (12)
+      Tests  112 passed (112)
+   Start at  08:59:36
+   Duration  6.82s (tests 73%, import 24%, transform 3%, worker 1%)
+
