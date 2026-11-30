@@ -14,5 +14,6 @@ contracts/cache/
 *.keystore
 secrets/
 data/
+contracts/broadcast-fork/
 __pycache__/
 *.pyc
