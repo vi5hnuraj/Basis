@@ -15,7 +15,14 @@ describe('raw amount display boundary',()=>{
  it('rejects exponent, negative and overprecision policy inputs',()=>{expect(decimalToRaw('0.000001')).toBe('1');for(const input of ['1e6','-1','0.0000001','Infinity'])expect(()=>decimalToRaw(input)).toThrow();});
 });
 describe('read-only judge rendering',()=>{
- it('renders synthetic source, model limitations, unknown net and disabled policy controls',()=>{const html=renderToStaticMarkup(React.createElement<NonNullable<Parameters<typeof App>[0]>>(App,{initialState:new SimulationSession('judge').getState()}));expect(html).toContain('SIMULATION');expect(html).toContain('read-only example');expect(html).toContain('No real funds');expect(html).toContain('Cost coverage incomplete');expect(html).toContain('RULE-BASED · NOT AI');expect(html).not.toContain('$');expect(html).toMatch(/disabled=""[^>]*>Preview policy changes/);expect(html).toContain('Open synthetic sandbox');expect(html).not.toContain('Connect wallet');});
+ it('renders synthetic source, model limitations, unknown net and a read-only example with nothing to change',()=>{
+  const html=renderToStaticMarkup(React.createElement<NonNullable<Parameters<typeof App>[0]>>(App,{initialState:new SimulationSession('judge').getState()}));
+  expect(html).toContain('SIMULATION');expect(html).toContain('read-only example');expect(html).toContain('No real funds');expect(html).toContain('Cost coverage incomplete');expect(html).toContain('RULE-BASED · NOT AI');expect(html).not.toContain('$');
+  // The example view has no session, so there is no limits editor, no preview and no start button: only the way to open a sandbox.
+  expect(html).toContain('READ-ONLY EXAMPLE');expect(html).toContain('BASIS sandbox');expect(html).toContain('Latest decision');
+  expect(html).not.toContain('Preview policy changes');expect(html).not.toContain('Change limits');expect(html).not.toContain('Start rule simulation');
+  expect(html).toContain('Open synthetic sandbox');expect(html).not.toContain('Connect wallet');
+ });
  it('uses server decision result and never inserts a fake transaction hash',async()=>{const session=new SimulationSession('test');await session.tick();const html=renderToStaticMarkup(React.createElement<NonNullable<Parameters<typeof App>[0]>>(App,{initialState:session.getState()}));expect(html).toContain('REBALANCE');expect(html).toContain('No blockchain transaction occurred');expect(html).toContain('2 WHSK');expect(html).not.toMatch(/0x[0-9a-f]{64}/);});
 });
 describe('network authority boundary',()=>{
