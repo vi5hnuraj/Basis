@@ -10,5 +10,5 @@ const port=Number(process.env.PORT??3100);
 if(!Number.isInteger(port)||port<1||port>65535)throw Error('INVALID_PORT');
 const app=createApp({origin:process.env.APP_BASE_URL??`http://localhost:${port}`,buildSha:process.env.BUILD_SHA,decision});
 await app.listen({host:process.env.HOST??'127.0.0.1',port});
-console.log(`external SIMULATION only; no live broadcaster; provider ${provider}; model ${adapter?model:'NOT_CONFIGURED'}`);
+console.log(`BASIS sandbox (built on external) SIMULATION only; no live broadcaster; provider ${provider}; model ${adapter?model:'NOT_CONFIGURED'}`);
 for(const signal of ['SIGINT','SIGTERM'])process.on(signal,()=>void app.close().then(()=>process.exit(0)));

@@ -49,7 +49,7 @@ try{
   const dialog=page.getByRole('dialog');
   try{
    await check(width,'judge-readonly',async()=>{
-    await page.goto(origin);await expect(page).toHaveTitle('external · Session console');await expect(page.getByRole('heading',{name:'Your limits. Every decision.'})).toBeVisible();
+    await page.goto(origin);await expect(page).toHaveTitle('BASIS · Sandbox console');await expect(page.getByRole('heading',{name:'Your limits. Every decision.'})).toBeVisible();
     await expect(page.getByText('You’re viewing a read-only example.',{exact:false})).toBeVisible();await expect(page.getByRole('button',{name:'Preview policy changes',exact:true})).toBeDisabled();
     await expect(page.getByRole('button',{name:'Start rule simulation',exact:true})).toBeDisabled();await expect(page.getByText('No real funds, wallet, AI calls or mainnet trades.',{exact:false})).toBeVisible();
     const publicWrite=await context.request.post(`${origin}/api/simulations/judge-synthetic/control`,{headers:{Origin:origin},data:{action:'RUN'}});assert.ok([401,404].includes(publicWrite.status()));
