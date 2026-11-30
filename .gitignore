@@ -13,5 +13,6 @@ contracts/cache/
 *.pem
 *.keystore
 secrets/
+data/
 __pycache__/
 *.pyc
