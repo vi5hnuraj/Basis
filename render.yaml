@@ -1,0 +1,22 @@
+# Render Blueprint for the BASIS sandbox: one web service that serves the UI and the API.
+# The sandbox is a simulation with synthetic data: no wallet, no keys, no database.
+# See docs/HOSTING.md.
+services:
+  - type: web
+    name: basis-sandbox
+    runtime: node
+    plan: free
+    region: singapore
+    healthCheckPath: /api/health
+    autoDeploy: true
+    # Install with dev dependencies (the build needs them), skip install scripts (the Foundry packages'
+    # postinstall only downloads contract-test binaries), then build the UI and bundle the server.
+    buildCommand: NODE_ENV=development npx --yes pnpm@11.25.0 install --frozen-lockfile --ignore-scripts && npx vite build && node scripts/build-server.mjs
+    startCommand: node dist/server/main.js
+    envVars:
+      - key: NODE_VERSION
+        value: 22.23.4
+      - key: HOST
+        value: 0.0.0.0
+      # APP_BASE_URL is optional: on Render the server uses RENDER_EXTERNAL_URL. Set it only when another site
+      # (for example Vercel) fronts this service, to that site's origin.
