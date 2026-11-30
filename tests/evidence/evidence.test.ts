@@ -18,7 +18,7 @@ const input = (over: Partial<GapEvidenceInput> = {}): GapEvidenceInput => ({
   chainId: 177,
   block: { number: '30856449', hash: `0x${'ab'.repeat(32)}`, timestamp: 1_800_000_000 },
   pool: {
-    address: '0x4ff515761864e7838B0AdB8b5B2B8B7A068905dC',
+    address: '0x4ff515761864e7838B0AdB8b5b2B8B7A068905dC',
     fee: 3000,
     sqrtPriceX96: '22360000000000000000000',
     tick: -301625,
