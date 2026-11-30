@@ -2,7 +2,12 @@
 
 Generated from local installed package.json metadata on 2026-10-26; exact resolution is pinned in `pnpm-lock.yaml`. This is a metadata inventory, not a legal opinion or a claim that every redistribution obligation is discharged. Keep applicable upstream copyright/license/NOTICE files with any redistribution; inspect bundled output and platform-specific optional dependencies in the release environment. Package-declared license expressions can have conditions and exceptions.
 
-**Project source license: not selected.** Do not infer permission to publish this private repository from MIT/SPDX headers in individual files or from dependency licenses. Owner must approve project licensing and public publication separately. No additional project LICENSE is created here.
+## Project provenance (prior art)
+
+| Source | Licence | How it is used here |
+|---|---|---|
+
+The dependency tables below were generated for an earlier prototype on 2026-10-26 and have not been regenerated for BASIS.
 
 ## Direct dependencies
 
