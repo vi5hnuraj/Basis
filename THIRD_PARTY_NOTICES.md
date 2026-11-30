@@ -7,7 +7,7 @@ Generated from local installed package.json metadata on 2026-10-26; exact resolu
 | Source | Licence | How it is used here |
 |---|---|---|
 
-The dependency tables below were generated for an earlier prototype on 2026-10-26 and have not been regenerated for BASIS.
+The dependency tables below were generated on 2026-10-26 and have not been regenerated since.
 
 ## Direct dependencies
 
