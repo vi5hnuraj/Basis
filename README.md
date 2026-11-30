@@ -6,9 +6,10 @@ a smart contract enforces, not a prompt.
 HSK Chain Horizon Hackathon (Seoul) · Track 1: AI Agent Trading · HSK Chain (chain ID 177)
 
 > **Status: work in progress.** The on-chain limits layer and a simulation sandbox are inherited from
-> HSK Pilot and work today. The BASIS-specific parts (exchange price feed, gap strategy, independent
-> risk check, live execution) are being built; the [status table](#status) says what exists. BASIS has
-> not traded real funds yet.
+> HSK Pilot and work today. The BASIS-specific decision logic (exchange price feed, gap strategy,
+> independent risk check, evidence chain) exists as tested libraries; the live agent that signs and sends
+> trades is not built yet. The [status table](#status) says exactly what exists. BASIS has not traded real
+> funds yet.
 
 ## The idea
 
@@ -37,10 +38,12 @@ pool is compared with the exchange **bid**, a SELL with the exchange **ask**.
 |---|---|---|
 | On-chain limits (Guard contract, 25 Foundry tests) | Inherited from HSK Pilot, unchanged | `contracts/` |
 | Simulation sandbox (UI and API, synthetic prices) | Works; inherited | `apps/`, [user manual](docs/USER_MANUAL.md) |
-| HashKey Global bid/ask feed | In progress | `packages/exchange/` |
-| Gap strategy (net edge after fee, impact, gas) | Planned | `packages/strategy/` |
-| Independent risk check and profit floor | Planned | |
-| Evidence hash chain and recompute tool | Planned | |
+| HashKey Global bid/ask feed | Built and tested; checked against the live API | `packages/exchange/` |
+| Gap strategy (net edge after fee, impact, gas) | Built and tested as a library; not yet driving trades | `packages/strategy/` |
+| Independent risk check and profit floor | Built and tested as a library; not yet driving a signer | `packages/risk/` |
+| Evidence hash chain and recompute tool | Built and tested | `packages/evidence/`, `scripts/verify-evidence.ts` |
+| Market recorder (exchange and pool data for backtests) | Works | `scripts/record-market.ts` |
+| Deploy and session scripts | Rehearsed on a local fork; not run on mainnet | `contracts/script/`, [runbook](docs/DEPLOY_RUNBOOK.md) |
 | Live executor on HSK Chain (177) | Planned | |
 | BASIS Guard deployment on mainnet | Not done | |
 
@@ -85,7 +88,7 @@ Dependency licences are listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.m
 | Path | Contents |
 |---|---|
 | `contracts/` | Guard contract, tests, fork test, ABI |
-| `packages/` | `shared` (types, typed intent, policy grammar), `strategy`, `chain` (read-only preflight) |
+| `packages/` | `shared` (types, typed intent, policy grammar), `strategy` (edge model, gap candidate), `risk` (independent check), `exchange` (HashKey feed), `evidence` (hash chain), `chain` (preflight, pool and quote helpers) |
 | `apps/` | `server` (API), `web` (UI), `worker` (simulation, accounting, stop-keeper) |
 | `docs/` | [user manual](docs/USER_MANUAL.md) and HSK Pilot's specifications ([index](docs/README.md)) |
 | `config/`, `schemas/` | chain registry, typed-intent field order, JSON schemas |
