@@ -1,7 +1,8 @@
 # Docs
 
 - [USER_MANUAL.md](USER_MANUAL.md): how to run and use the simulation sandbox (BASIS).
-  BASIS, are largely in Chinese, and some details are out of date (they mention files that were removed).
+- `01_` to `17_`: design specifications of the guard contract and the sandbox, kept for reference. They do not describe the
+  BASIS gap strategy, are largely in Chinese, and some details are out of date (they mention files that were removed).
   The most useful ones:
   - [05_CONTRACT_SPEC.md](05_CONTRACT_SPEC.md): the Guard contract
   - [06_AGENT_STRATEGY_AND_RISK.md](06_AGENT_STRATEGY_AND_RISK.md): strategy and independent risk checks

@@ -2,7 +2,7 @@
 
 ## 定位与参赛主张
 
-an earlier prototype 是一个允许用户用自然语言设定交易边界、由 AI 在边界内自主选择并执行交易、能够逐笔回放证据的 HSKSwap 交易助手。
+本系统是一个允许用户用自然语言设定交易边界、由 AI 在边界内自主选择并执行交易、能够逐笔回放证据的 HSKSwap 交易助手。
 
 主张：“Approve the boundaries once. Inspect every decision and every fill.”
 价值在于用户能说清规则、系统按规则行动、事后能核对结果。不能宣称经过审计、保本、稳定获利或能防止所有市场操纵。

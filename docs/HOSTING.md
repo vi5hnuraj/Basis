@@ -45,7 +45,7 @@ on changes, which is expected.
   site shortly before a demo.
 - **Sessions are not persistent.** A restart or redeploy clears every sandbox.
 - **No database is needed today.** If the evidence log or the market recorder ever needs to be hosted, Neon or
-  Supabase Postgres would be the place; `migrations/` holds only the schema of an earlier prototype's job store, which the
+  Supabase Postgres would be the place; `migrations/` holds only the schema of the durable job store, which the
   sandbox does not use.
 - **Nothing secret is required.** The optional AI model settings (`S2A_BASE_URL`, `S2A_API_KEY`) are left unset, and
   the AI panel then shows its labelled rule fallback.
