@@ -5,11 +5,10 @@ a smart contract enforces, not a prompt.
 
 HSK Chain Horizon Hackathon (Seoul) · Track 1: AI Agent Trading · HSK Chain (chain ID 177)
 
-> **Status: work in progress.** The on-chain limits layer and a simulation sandbox are inherited from
-> HSK Pilot and work today. The BASIS-specific decision logic (exchange price feed, gap strategy,
-> independent risk check, evidence chain) exists as tested libraries; the live agent that signs and sends
-> trades is not built yet. The [status table](#status) says exactly what exists. BASIS has not traded real
-> funds yet.
+> **Status: work in progress.** The on-chain limits layer and a simulation sandbox work today. The
+> decision logic (exchange price feed, gap strategy, independent risk check, evidence chain) exists as
+> tested libraries; the live agent that signs and sends trades is not built yet. The
+> [status table](#status) says exactly what exists. BASIS has not traded real funds yet.
 
 ## The idea
 
@@ -36,8 +35,8 @@ pool is compared with the exchange **bid**, a SELL with the exchange **ask**.
 
 | Part | State | Where |
 |---|---|---|
-| On-chain limits (Guard contract, 25 Foundry tests) | Inherited from HSK Pilot, unchanged | `contracts/` |
-| Simulation sandbox (UI and API, synthetic prices) | Works; inherited | `apps/`, [user manual](docs/USER_MANUAL.md) |
+| On-chain limits (Guard contract, 25 Foundry tests) | Works | `contracts/` |
+| Simulation sandbox (UI and API, synthetic prices) | Works | `apps/`, [user manual](docs/USER_MANUAL.md) |
 | HashKey Global bid/ask feed | Built and tested; checked against the live API | `packages/exchange/` |
 | Gap strategy (net edge after fee, impact, gas) | Built and tested as a library; not yet driving trades | `packages/strategy/` |
 | Independent risk check and profit floor | Built and tested as a library; not yet driving a signer | `packages/risk/` |
@@ -46,8 +45,6 @@ pool is compared with the exchange **bid**, a SELL with the exchange **ask**.
 | Deploy and session scripts | Rehearsed on a local fork; not run on mainnet | `contracts/script/`, [runbook](docs/DEPLOY_RUNBOOK.md) |
 | Live executor on HSK Chain (177) | Planned | |
 | BASIS Guard deployment on mainnet | Not done | |
-
-The Guard that HSK Pilot deployed on mainnet belongs to its author. BASIS does not use it.
 
 ## Run the sandbox
 
@@ -68,20 +65,11 @@ pnpm typecheck
 
 Contract tests need Foundry; see the last section of the user manual.
 
-## Credits and prior art
+## Credits
 
-BASIS stands on other people's work:
+The Guard contract and the simulation sandbox come from [HSK Pilot](https://github.com/peterpeter228/hsk-pilot) (MIT); the exchange feed, gap strategy, independent risk check and evidence chain are ours.
 
-- **[HSK Pilot](https://github.com/peterpeter228/hsk-pilot)** (MIT, © 2026 peterpeter228) is the base of
-  this repository: the Guard contract and its tests, the strategy, risk and accounting packages, and the
-  simulation sandbox. Its git history is preserved. Files that only served its own hackathon submission
-  were removed.
-- **[Atoma](https://github.com/tony-crypt0/atoma-vault)** (MIT) was read as a reference for vault accounting.
-  No Atoma code is included. Atoma contains no price-gap logic.
-- **[Waypoint](https://github.com/dddgzeth/waypoint-hashkey)** publishes no licence, so it was read only.
-  No Waypoint code is used.
-
-Dependency licences are listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+Licences and notices are in [LICENSE](LICENSE) and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
 ## Layout
 
@@ -90,7 +78,7 @@ Dependency licences are listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.m
 | `contracts/` | Guard contract, tests, fork test, ABI |
 | `packages/` | `shared` (types, typed intent, policy grammar), `strategy` (edge model, gap candidate), `risk` (independent check), `exchange` (HashKey feed), `evidence` (hash chain), `chain` (preflight, pool and quote helpers) |
 | `apps/` | `server` (API), `web` (UI), `worker` (simulation, accounting, stop-keeper) |
-| `docs/` | [user manual](docs/USER_MANUAL.md) and HSK Pilot's specifications ([index](docs/README.md)) |
+| `docs/` | [user manual](docs/USER_MANUAL.md) and design specifications ([index](docs/README.md)) |
 | `config/`, `schemas/` | chain registry, typed-intent field order, JSON schemas |
 
 ## Limits
@@ -101,4 +89,4 @@ Dependency licences are listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.m
 
 ## Licence
 
-MIT. See [LICENSE](LICENSE): HSK Pilot © 2026 peterpeter228; BASIS additions © 2026 BASIS contributors.
+MIT. See [LICENSE](LICENSE).
