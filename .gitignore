@@ -17,3 +17,5 @@ data/
 contracts/broadcast-fork/
 __pycache__/
 *.pyc
+contracts/evidence/*
+!contracts/evidence/README.md
