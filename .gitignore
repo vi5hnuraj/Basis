@@ -1,0 +1,9 @@
+node_modules/
+.env
+.env.local
+decisions.jsonl
+contracts/out/
+contracts/cache/
+contracts/broadcast/
+.DS_Store
+THIRD_PARTY_NOTICES.md
