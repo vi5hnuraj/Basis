@@ -424,7 +424,7 @@
           ],
           "properties": {
             "name": {
-              "const": "externalGuard"
+              "const": "BasisGuard"
             },
             "version": {
               "const": "1"
@@ -582,7 +582,7 @@
             ],
             "properties": {
               "name": {
-                "const": "externalGuard"
+                "const": "BasisGuard"
               },
               "version": {
                 "const": "1"

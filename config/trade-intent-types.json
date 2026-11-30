@@ -1,5 +1,5 @@
 {
-  "domainName": "externalGuard",
+  "domainName": "BasisGuard",
   "domainVersion": "1",
   "primaryType": "TradeIntent",
   "types": {

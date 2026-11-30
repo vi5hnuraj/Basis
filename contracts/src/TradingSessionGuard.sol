@@ -156,7 +156,7 @@ contract TradingSessionGuard is Ownable2Step, ReentrancyGuard, EIP712 {
         address fixedFactory,
         address fixedPool,
         uint24 fee_
-    ) Ownable(initialOwner) EIP712("externalGuard", "1") {
+    ) Ownable(initialOwner) EIP712("BasisGuard", "1") {
         if (
             risk == quote || risk.code.length == 0 || quote.code.length == 0 || fixedRouter.code.length == 0
                 || fixedFactory.code.length == 0 || fixedPool.code.length == 0

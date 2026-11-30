@@ -2,7 +2,7 @@
   "dataMode": "SIMULATION",
   "source": "viem.hashTypedData; frozen config/trade-intent-types.json",
   "domain": {
-    "name": "externalGuard",
+    "name": "BasisGuard",
     "version": "1",
     "chainId": 177,
     "verifyingContract": "0x1111111111111111111111111111111111111111"
@@ -79,5 +79,5 @@
     "deadline": "1800000030",
     "evidenceHash": "0xca9e55f7ee17003c3edd33639b7ca4e024a6858c676f378191e1a1e90f5fb7b7"
   },
-  "digest": "0xde57e301bceb9e52549884158015bed62cd046a6966c4bd9698d06c428c74491"
+  "digest": "0x0466680c2e253c143e0a0ecd68a4542e5dbe7d92beb4e5c3ebb3ede2c566d02a"
 }

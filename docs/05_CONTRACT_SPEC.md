@@ -50,7 +50,7 @@ ORACLE_GUARDED是P1且独立session配置：在基础保护之外，读取经验
 
 ## 5. EIP-712 TradeIntent
 
-域至少包含name=an earlier prototypeGuard、version、实际chainId、verifyingContract。结构中的字段固定为：
+域至少包含name=BasisGuard、version、实际chainId、verifyingContract。结构中的字段固定为：
 
 ~~~
 sessionId, policyVersion, strategyPolicyHash,
