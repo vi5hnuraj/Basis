@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { readFile, writeFile } from 'node:fs/promises';
+import { readFile } from 'node:fs/promises';
 import { spawnSync } from 'node:child_process';
 import { Pool } from 'pg';
 import { afterAll,beforeAll,describe,it,expect } from 'vitest';
@@ -28,9 +28,7 @@ describe.skipIf(!url)('LocalCoordinator with real PostgreSQL (fake execution onl
   const tx=(await pool.query('SELECT * FROM hsk_job_transactions WHERE job_id=$1',[job.id])).rows[0];
   expect(tx.tx_nonce).toBe('42');expect(job.nonce).toBe('0');
   const events=(await pool.query('SELECT event FROM hsk_job_audit WHERE job_id=$1 ORDER BY id',[job.id])).rows.map(r=>r.event);
-  expect(events).toEqual(['RESERVED','CLAIMED','SIGNING_WRITE_AHEAD','BOTH_ROLE_SIGNATURES_VERIFIED','SUBMISSION_UNCERTAIN','SUBMITTED']);
-  await writeFile('evidence/G3/pg/local-coordinator-trace.json',JSON.stringify({recordedAt:new Date().toISOString(),dataMode:'SIMULATION',execution:'FAKE_SIGNATURES_AND_SEND_ONLY',executionChainId:31337,sourceChainId:177,events,roleCalls:[...f.calls,...g.calls],eoaNonce:tx.tx_nonce,intentNonce:job.nonce,status:job.status},null,2));
- });
+  expect(events).toEqual(['RESERVED','CLAIMED','SIGNING_WRITE_AHEAD','BOTH_ROLE_SIGNATURES_VERIFIED','SUBMISSION_UNCERTAIN','SUBMITTED']); });
  for(const [index,phase,status,code] of [[102,'before-first-sign','SIGNING',71],[103,'during-second-sign','SIGNING',72],[104,'after-signed','SIGNED',73],[105,'after-unknown','UNKNOWN',74]] as const) {
   it(`actual child crash ${phase} survives independent restart without sign/send replay`,async()=>{
    const account=testAddress(index);

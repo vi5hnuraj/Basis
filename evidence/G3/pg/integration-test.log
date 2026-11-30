@@ -1,9 +1,0 @@
-
- RUN  v5.0.5 /workspace/scratch/c01bd6fe117d/hsk-pilot
-
-
- Test Files  1 passed (1)
-      Tests  7 passed (7)
-   Start at  16:29:52
-   Duration  601ms (tests 91%, import 5%, transform 2%, worker 1%)
-
