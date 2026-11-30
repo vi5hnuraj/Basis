@@ -162,6 +162,13 @@ details p{margin-top:var(--s-2)}
 .panel-body{padding:var(--s-4)}
 .footnote{padding:var(--s-2) var(--s-4);background:var(--surface-alt);color:var(--muted);font-size:var(--fs-xs)}
 .session-more summary{padding:var(--s-3) var(--s-4);font-size:var(--fs-base);font-weight:650;color:var(--ink)}
+.fold>summary{display:flex;align-items:center;gap:var(--s-3);padding:var(--s-3) var(--s-4);list-style:none;cursor:pointer;color:var(--ink);font-size:var(--fs-base)}
+.fold>summary::-webkit-details-marker{display:none}
+.fold>summary::after{content:"";flex:none;width:7px;height:7px;margin:-3px 2px 0 var(--s-1);border-right:2px solid var(--muted);border-bottom:2px solid var(--muted);transform:rotate(45deg);transition:transform .15s}
+.fold>summary .caption,.fold>summary .badge{margin-left:auto}
+.fold[open]>summary{border-bottom:1px solid var(--line-soft)}
+.fold[open]>summary::after{margin-top:3px;transform:rotate(-135deg)}
+.fold-title{font-size:15px;font-weight:650;letter-spacing:-.2px}
 .limit-grid{display:grid;grid-template-columns:1fr 1fr;gap:0 var(--s-5)}
 .limit{padding:var(--s-2) 0;border-bottom:1px solid var(--line-soft)}
 .limit .value{font-size:var(--fs-base);font-weight:550;margin:2px 0 0;font-variant-numeric:tabular-nums}
