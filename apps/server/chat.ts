@@ -1,9 +1,21 @@
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import { z } from 'zod';
 import type { Quality } from '../../packages/shared/src/index.js';
-import type { LiveSource, LiveState, Overlay } from '../../packages/shared/src/live.js';
+import type { LiveMode, LiveSource, LiveState, Overlay } from '../../packages/shared/src/live.js';
 import { mergeOverlays, parseOverlay, type ActionPreview } from '../../packages/shared/src/overlay.js';
-import { PAIR_REASON, SUPPORTED_PAIR, TOOL_DEFS, normalizePair, resultForModel, runTool, type ToolContext, type ToolDef, type ToolName, type ToolResult } from './agent-tools.js';
+import {
+  PAIR_REASON,
+  SUPPORTED_PAIR,
+  TOOL_DEFS,
+  modeLabel,
+  normalizePair,
+  resultForModel,
+  runTool,
+  type ToolContext,
+  type ToolDef,
+  type ToolName,
+  type ToolResult,
+} from './agent-tools.js';
 
 export type { ToolDef } from './agent-tools.js';
 
@@ -46,6 +58,9 @@ export interface ChatResponse {
   model: { name: string } | null;
   fallback: boolean;
   reason?: string;
+  /** The live envelope's labels, so the console can mark every reply; null mode when the state could not be read. */
+  mode: LiveMode | null;
+  quality: Quality;
 }
 
 const MAX_ROUNDS = 6;
@@ -172,13 +187,22 @@ function validCompletion(res: unknown): res is Awaited<ReturnType<ChatModel['com
   return res.toolCalls.every((c: unknown) => isRecord(c) && typeof c.id === 'string' && typeof c.name === 'string' && typeof c.arguments === 'string');
 }
 
-const NUMBER = /\d+(?:[.,]\d+)*/g;
-const numbersIn = (text: string) => new Set((text.match(NUMBER) ?? []).map((n) => n.replace(/,/g, '')));
+// Whole numeric tokens only: the digits inside hex hashes and identifiers are not numbers anyone can quote, and a
+// timestamp is dropped whole on both sides, so its parts never vouch for a small invented figure.
+const NUMBER = /(?<![\w.])\d+(?:[.,]\d+)*(?!\w)/g;
+const ISO_TIME = /\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z/g;
+const GROUPED = /^\d{1,3}(?:,\d{3})+(?:\.\d+)?$/;
+/** Numeric tokens of a text, with thousands separators removed ("1,500" and "1500" are the same figure). */
+export function numbersIn(text: string): Set<string> {
+  return new Set((text.replace(ISO_TIME, ' ').match(NUMBER) ?? []).map((n) => (GROUPED.test(n) ? n.replace(/,/g, '') : n)));
+}
 
 async function modelTurn(model: ChatModel, history: { role: 'user' | 'assistant'; content: string }[], ctx: ToolContext, signal: AbortSignal): Promise<ModelOutcome> {
   const messages: ChatMessage[] = [{ role: 'system', content: SYSTEM_PROMPT }, ...history];
   const toolCalls: ChatToolCall[] = [];
   const previews: ActionPreview[] = [];
+  // Every figure in the answer must appear in the prompt, the user's own words or a tool result of this turn.
+  const known = numbersIn(`${SYSTEM_PROMPT} ${history.filter((m) => m.role === 'user').map((m) => m.content).join(' ')}`);
   for (let round = 0; round < MAX_ROUNDS; round++) {
     let res: unknown;
     try {
@@ -190,11 +214,7 @@ async function modelTurn(model: ChatModel, history: { role: 'user' | 'assistant'
     if (res.toolCalls.length === 0) {
       const reply = (res.content ?? '').trim();
       if (!reply || reply.includes('<tool_call>')) return { ok: false, reason: 'MODEL_MALFORMED' };
-      // An answer with figures but no tool call this turn cannot have taken them from live state.
-      if (toolCalls.length === 0) {
-        const known = numbersIn(`${SYSTEM_PROMPT} ${history.filter((m) => m.role === 'user').map((m) => m.content).join(' ')}`);
-        if ([...numbersIn(reply)].some((n) => !known.has(n))) return { ok: false, reason: 'MODEL_UNGROUNDED' };
-      }
+      if ([...numbersIn(reply)].some((n) => !known.has(n))) return { ok: false, reason: 'MODEL_UNGROUNDED' };
       return { ok: true, reply: reply.slice(0, MAX_REPLY_CHARS), toolCalls, previews };
     }
     if (res.toolCalls.length > MAX_CALLS_PER_ROUND) return { ok: false, reason: 'MODEL_MALFORMED' };
@@ -209,7 +229,9 @@ async function modelTurn(model: ChatModel, history: { role: 'user' | 'assistant'
       const result = await runTool(c.name, c.args, ctx);
       toolCalls.push({ name: c.name.slice(0, 64), args: c.args, ok: result.ok });
       if (result.ok && result.preview) previews.push(result.preview);
-      messages.push({ role: 'tool', tool_call_id: c.id, content: resultForModel(result) });
+      const content = resultForModel(result);
+      for (const n of numbersIn(content)) known.add(n);
+      messages.push({ role: 'tool', tool_call_id: c.id, content });
     }
   }
   return { ok: false, reason: 'MODEL_ROUND_LIMIT' };
@@ -225,7 +247,7 @@ export interface FallbackIntent {
 const COINS: Readonly<Record<string, string>> = {
   btc: 'BTC', bitcoin: 'BTC', eth: 'ETH', ether: 'ETH', ethereum: 'ETH', sol: 'SOL', solana: 'SOL', bnb: 'BNB', xrp: 'XRP', ripple: 'XRP',
   doge: 'DOGE', dogecoin: 'DOGE', usdc: 'USDC', ada: 'ADA', cardano: 'ADA', trx: 'TRX', tron: 'TRX', avax: 'AVAX', matic: 'MATIC',
-  ltc: 'LTC', litecoin: 'LTC', shib: 'SHIB', pepe: 'PEPE', arb: 'ARB', sui: 'SUI',
+  ltc: 'LTC', litecoin: 'LTC', shib: 'SHIB', pepe: 'PEPE', sui: 'SUI',
 };
 const COIN_RE = new RegExp(`\\b(${Object.keys(COINS).join('|')})\\b`, 'g');
 const PAIR_RE = /\b([a-z0-9]{2,10})\s*\/\s*(usdt|usdc|usd|btc|eth|hsk|whsk)\b/g;
@@ -246,16 +268,40 @@ function frequencyOf(text: string): Record<string, unknown> | null {
   return null;
 }
 
-/** Keyword routing for the fallback. Requested changes win over questions; at most three questions are answered. */
+const QUESTION_START = /^\s*(?:why|what|what's|whats|was|wasn't|is|isn't|are|aren't|were|how|when|where|which|who|did|does|do|has|have|had|any|should)\b/;
+// A polite request is still a request: "can you pause trading?"
+const REQUEST_START = /^\s*(?:please|pls|kindly|can you|could you|would you|will you)\b/;
+
+/** A question asks about state and is answered from read tools; only an imperative prepares a change. */
+export function isQuestion(message: string): boolean {
+  const text = message.toLowerCase();
+  if (REQUEST_START.test(text)) return false;
+  return QUESTION_START.test(text) || /\?\s*$/.test(text);
+}
+
+/**
+ * Keyword routing for the fallback. Another coin is refused in either form (the refusal prepares nothing). An
+ * imperative prepares the changes it names; a question, or an imperative that names none, is answered from at most
+ * three read tools.
+ */
 export function fallbackIntents(message: string): FallbackIntent[] {
   const text = message.toLowerCase();
-  const writes: FallbackIntent[] = [];
+  const refusals: FallbackIntent[] = [];
   const pairs = new Set<string>();
   for (const m of text.matchAll(PAIR_RE)) pairs.add(`${m[1]!.toUpperCase()}/${m[2]!.toUpperCase()}`);
   // Coins named on their own; those inside a pair are already counted.
   for (const m of text.replace(PAIR_RE, ' ').matchAll(COIN_RE)) pairs.add(`${COINS[m[1]!]}/USDT`);
   const unsupported = [...pairs].filter((p) => normalizePair(p) !== SUPPORTED_PAIR);
-  if (unsupported.length) writes.push({ tool: 'set_target_assets', args: { pairs: unsupported } });
+  if (unsupported.length) refusals.push({ tool: 'set_target_assets', args: { pairs: unsupported } });
+  if (!isQuestion(message)) {
+    const changes = changeIntents(text);
+    if (refusals.length || changes.length) return [...refusals, ...changes];
+  }
+  return [...refusals, ...readIntents(text)].slice(0, 3);
+}
+
+function changeIntents(text: string): FallbackIntent[] {
+  const writes: FallbackIntent[] = [];
   if (/\b(?:pause|stop|halt|freeze|disable|no)\s+(?:new\s+)?buy(?:s|ing)?\b|\bstop new risk\b/.test(text)) writes.push({ tool: 'pause_trading', args: { paused: true, buysOnly: true } });
   else if (/\b(?:resume|restart|start|enable|allow)\s+(?:new\s+)?buy(?:s|ing)?\b/.test(text)) writes.push({ tool: 'pause_trading', args: { paused: false, buysOnly: true } });
   else if (/\b(pause|halt|freeze)\b|\bstop (?:all )?trading\b/.test(text)) writes.push({ tool: 'pause_trading', args: { paused: true } });
@@ -270,8 +316,10 @@ export function fallbackIntents(message: string): FallbackIntent[] {
   if (frequency) writes.push({ tool: 'set_trade_frequency', args: frequency });
   else if (/\bless (?:often|frequent(?:ly)?)\b|\bfewer trades\b|\bslower\b/.test(text)) writes.push({ tool: 'set_trade_frequency', args: { step: 'less_often' } });
   else if (/\bmore (?:often|frequent(?:ly)?)\b|\bfaster\b/.test(text)) writes.push({ tool: 'set_trade_frequency', args: { step: 'more_often' } });
-  if (writes.length) return writes;
+  return writes;
+}
 
+function readIntents(text: string): FallbackIntent[] {
   const reads: FallbackIntent[] = [];
   const explain = /\b(why|explain|reason)\b/.test(text);
   if (explain) {
@@ -279,12 +327,12 @@ export function fallbackIntents(message: string): FallbackIntent[] {
     reads.push({ tool: 'explain_decision', args: m ? { seq: Number(m[1] ?? m[2]) } : {} });
   }
   if (/\b(positions?|p\s*&\s*l|pnl|p\/l|profits?|loss(?:es)?|balances?|equity|holdings?|drawdown)\b/.test(text)) reads.push({ tool: 'get_position', args: {} });
-  if (/\b(market|prices?|gap|spread|bid|pool|order ?book|edge)\b/.test(text)) reads.push({ tool: 'get_market', args: {} });
-  if (/\b(limits?|settings?|risk|caps?|stop[- ]?loss|cooldown|threshold|trade size|position size|frequency)\b/.test(text)) reads.push({ tool: 'get_limits', args: {} });
+  if (/\b(market|prices?|gap|spread|bid|pool|order ?book|edge|arb|arbitrage|opportunit(?:y|ies)|signals?)\b/.test(text)) reads.push({ tool: 'get_market', args: {} });
+  if (/\b(limits?|settings?|risk|caps?|stop[- ]?loss|cooldown|threshold|size|amount|frequency|buys|buying|paused)\b/.test(text)) reads.push({ tool: 'get_limits', args: {} });
   if (!explain && /\b(decisions?|trades|history|recent|activity|tape)\b/.test(text)) reads.push({ tool: 'get_decisions', args: { limit: 5 } });
   if (/\b(status|running|alive|health|mode|online|offline|fresh|stale|state)\b/.test(text)) reads.push({ tool: 'get_status', args: {} });
   if (/\b(assets?|pairs?|coins?|tokens?|targets?)\b/.test(text)) reads.push({ tool: 'list_target_assets', args: {} });
-  return reads.slice(0, 3);
+  return reads;
 }
 
 const HELP =
@@ -305,7 +353,8 @@ function renderEdges(edges: unknown): string {
   if (!Array.isArray(edges) || edges.length === 0) return '';
   const parts = edges.filter(isRecord).map((e) => {
     const r = reader(e);
-    return `${r.text('direction')} ${r.text('amountIn')} nets ${r.text('netBps')} bps against ${r.text('thresholdBps')} bps needed: ${r.text('action')} (${r.text('reason')})`;
+    const why = r.get('reason') ? ` (${r.text('reason')})` : '';
+    return `${r.text('direction')} ${r.text('amountIn')} nets ${r.text('netBps')} bps against ${r.text('thresholdBps')} bps needed: ${r.text('action')}${why}`;
   });
   return ` Latest tick: ${parts.join('; ')}.`;
 }
@@ -313,9 +362,10 @@ function renderEdges(edges: unknown): string {
 function renderDecision(d: unknown): string {
   if (!isRecord(d)) return '';
   const r = reader(d);
+  const why = r.get('reason') ? ` (${r.text('reason')})` : '';
   const trade = r.get('direction') ? ` ${r.text('direction')} ${r.text('amountIn')}` : '';
-  const net = r.get('netBps') !== undefined ? `, net ${r.text('netBps')} bps` : '';
-  return `#${r.text('seq')} ${r.text('kind')} (${r.text('reason')})${trade}${net}${r.get('paper') ? ', paper' : ''}, at ${r.text('at')}`;
+  const net = typeof r.get('netBps') === 'number' ? `, net ${r.text('netBps')} bps` : '';
+  return `#${r.text('seq')} ${r.text('kind')}${why}${trade}${net}${r.get('paper') ? ', paper' : ''}, at ${r.text('at')}`;
 }
 
 function render(tool: ToolName, result: ToolResult): string {
@@ -396,6 +446,20 @@ function render(tool: ToolName, result: ToolResult): string {
   }
 }
 
+const isoOf = (ms: unknown) => (typeof ms === 'number' && Number.isFinite(ms) && Math.abs(ms) < 8.64e15 ? new Date(ms).toISOString() : 'unknown');
+
+/**
+ * The server's own label for a reply, in one line: staleness when the data is not fresh and, with `withMode`, the
+ * mode when it is not LIVE. Model replies get both; fallback templates already name the mode.
+ */
+function dataNote(ctx: ToolContext, withMode: boolean): string | null {
+  if (!ctx.state) return withMode ? 'Note: the live state could not be read.' : null;
+  const parts: string[] = [];
+  if (ctx.quality !== 'fresh') parts.push(`Note: the data is ${ctx.quality} (last update ${isoOf(ctx.state.updatedAtMs)}).`);
+  if (withMode && ctx.state.mode !== 'LIVE') parts.push(`${modeLabel(ctx.state.mode) ?? 'Unknown data mode'}.`);
+  return parts.length ? parts.join(' ') : null;
+}
+
 async function fallbackTurn(message: string, ctx: ToolContext): Promise<TurnOutcome> {
   const intents = fallbackIntents(message);
   const parts: string[] = [];
@@ -407,7 +471,8 @@ async function fallbackTurn(message: string, ctx: ToolContext): Promise<TurnOutc
     if (result.ok && result.preview) previews.push(result.preview);
     parts.push(render(intent.tool, result));
   };
-  if (ctx.state && ctx.quality !== 'fresh') parts.push(`Note: the data is ${ctx.quality} (last update ${ctx.state.updatedAtMs ? new Date(ctx.state.updatedAtMs).toISOString() : 'unknown'}).`);
+  const note = dataNote(ctx, false);
+  if (note) parts.push(note);
   if (intents.length === 0) {
     parts.push(HELP);
     await call({ tool: 'get_status', args: {} });
@@ -480,6 +545,13 @@ export async function registerChatRoutes(
     const envelope = await deps.source.current();
     return envelope.data?.limits ?? null;
   };
+  // Confirm and reset each read the overlay and then replace it; one at a time, so neither loses the other's write.
+  let queue: Promise<unknown> = Promise.resolve();
+  const serially = <T>(work: () => Promise<T>): Promise<T> => {
+    const run = queue.then(work);
+    queue = run.catch(() => undefined);
+    return run;
+  };
 
   // 20 messages of 2000 characters do not fit the app-wide body limit.
   app.post('/api/chat', { bodyLimit: 256 * 1024 }, async (req, reply) => {
@@ -511,15 +583,20 @@ export async function registerChatRoutes(
       }
     }
     // Fail closed: previews from a failed model turn are dropped; the fallback builds its own.
+    const fromModel = outcome !== null;
     if (!outcome) outcome = await fallbackTurn(last.content, ctx);
     for (const p of outcome.previews) keep(p);
+    // A model reply carries no label of its own: the server adds staleness and mode.
+    const note = fromModel ? dataNote(ctx, true) : null;
     const body: ChatResponse = {
-      reply: outcome.reply,
+      reply: note ? `${note}\n${outcome.reply}` : outcome.reply,
       previews: outcome.previews,
       toolCalls: outcome.toolCalls,
-      model: reason === undefined && deps.model ? { name: deps.model.name } : null,
-      fallback: reason !== undefined,
+      model: fromModel && deps.model ? { name: deps.model.name } : null,
+      fallback: !fromModel,
       ...(reason !== undefined ? { reason } : {}),
+      mode: ctx.state && modeLabel(ctx.state.mode) ? ctx.state.mode : null,
+      quality: ctx.quality,
     };
     return body;
   });
@@ -528,53 +605,64 @@ export async function registerChatRoutes(
     if (!deps.allowWrites) return fail(reply, 403, 'WRITES_DISABLED', 'This server is read-only: changes are not accepted here.');
     const b: unknown = req.body;
     if (b !== undefined && b !== null && !(isRecord(b) && Object.keys(b).length === 0)) return fail(reply, 400, 'INVALID_INPUT', 'Send an empty JSON object.');
-    prune();
-    const p = previews.get(req.params.id);
-    if (!p || p.expiresAtMs <= now()) return fail(reply, 404, 'PREVIEW_NOT_FOUND', 'Unknown or expired preview: ask again.');
-    let limits;
-    try {
-      limits = await liveLimits();
-    } catch {
-      return fail(reply, 503, 'LIVE_STATE_UNAVAILABLE', 'The live state could not be read; nothing was changed.');
-    }
-    if (!limits || limits.policyVersion !== p.policyVersion) {
+    return serially(async () => {
+      prune();
+      const p = previews.get(req.params.id);
+      if (!p || p.expiresAtMs <= now()) return fail(reply, 404, 'PREVIEW_NOT_FOUND', 'Unknown or expired preview: ask again.');
+      let limits;
+      try {
+        limits = await liveLimits();
+      } catch {
+        return fail(reply, 503, 'LIVE_STATE_UNAVAILABLE', 'The live state could not be read; nothing was changed.');
+      }
+      if (!limits || limits.policyVersion !== p.policyVersion) {
+        previews.delete(p.id);
+        return fail(reply, 409, 'POLICY_VERSION_CHANGED', 'The policy changed since this preview was made; ask again.');
+      }
+      if (p.needsOwnerSignature) {
+        return fail(reply, 409, 'NEEDS_OWNER_SIGNATURE', 'This preview loosens a limit. The chat only tightens; the owner must reset the overlay or change the policy.');
+      }
+      // An unreadable overlay in force is never replaced by a guess: refuse until the owner resets it.
+      let current: Overlay | null;
+      try {
+        current = await deps.source.overlay();
+      } catch {
+        return fail(reply, 409, 'OVERLAY_INVALID', 'The overlay in force is unreadable; reset it before confirming.');
+      }
+      let merged: Overlay;
+      try {
+        merged = mergeOverlays(current, { ...p.overlay, updatedAtMs: now(), source: 'chat' }, limits.base);
+      } catch {
+        return fail(reply, 409, 'OVERLAY_INVALID', 'The overlay in force is unreadable; reset it before confirming.');
+      }
+      try {
+        await deps.source.writeOverlay(merged);
+      } catch {
+        return fail(reply, 503, 'OVERLAY_WRITE_FAILED', 'The overlay could not be written; nothing was changed.');
+      }
       previews.delete(p.id);
-      return fail(reply, 409, 'POLICY_VERSION_CHANGED', 'The policy changed since this preview was made; ask again.');
-    }
-    if (p.needsOwnerSignature) {
-      return fail(reply, 409, 'NEEDS_OWNER_SIGNATURE', 'This preview loosens a limit. The chat only tightens; the owner must reset the overlay or change the policy.');
-    }
-    let merged: Overlay;
-    try {
-      merged = mergeOverlays(await deps.source.overlay(), { ...p.overlay, updatedAtMs: now(), source: 'chat' });
-    } catch {
-      return fail(reply, 409, 'OVERLAY_INVALID', 'The overlay in force is unreadable; reset it before confirming.');
-    }
-    try {
-      await deps.source.writeOverlay(merged);
-    } catch {
-      return fail(reply, 503, 'OVERLAY_WRITE_FAILED', 'The overlay could not be written; nothing was changed.');
-    }
-    previews.delete(p.id);
-    return { overlay: merged };
+      return { overlay: merged };
+    });
   });
 
   app.delete('/api/live/overlay', async (_req, reply) => {
     if (!deps.allowWrites) return fail(reply, 403, 'WRITES_DISABLED', 'This server is read-only: changes are not accepted here.');
-    let limits;
-    try {
-      limits = await liveLimits();
-    } catch {
-      return fail(reply, 503, 'LIVE_STATE_UNAVAILABLE', 'The live state could not be read; nothing was changed.');
-    }
-    if (!limits) return fail(reply, 409, 'POLICY_VERSION_UNKNOWN', 'No live limits are reported, so the current policy version is unknown.');
-    // No fields: back to the base, never past it.
-    const overlay: Overlay = { policyVersion: limits.policyVersion, preset: null, updatedAtMs: now(), source: 'console' };
-    try {
-      await deps.source.writeOverlay(overlay);
-    } catch {
-      return fail(reply, 503, 'OVERLAY_WRITE_FAILED', 'The overlay could not be written; nothing was changed.');
-    }
-    return { overlay };
+    return serially(async () => {
+      let limits;
+      try {
+        limits = await liveLimits();
+      } catch {
+        return fail(reply, 503, 'LIVE_STATE_UNAVAILABLE', 'The live state could not be read; nothing was changed.');
+      }
+      if (!limits) return fail(reply, 409, 'POLICY_VERSION_UNKNOWN', 'No live limits are reported, so the current policy version is unknown.');
+      // No fields: back to the base, never past it.
+      const overlay: Overlay = { policyVersion: limits.policyVersion, preset: null, updatedAtMs: now(), source: 'console' };
+      try {
+        await deps.source.writeOverlay(overlay);
+      } catch {
+        return fail(reply, 503, 'OVERLAY_WRITE_FAILED', 'The overlay could not be written; nothing was changed.');
+      }
+      return { overlay };
+    });
   });
 }

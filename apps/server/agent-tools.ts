@@ -14,7 +14,16 @@ import {
   type Overlay,
   type RiskPreset,
 } from '../../packages/shared/src/live.js';
-import { applyOverlay, limitChanges, presetOverlay, type ActionPreview, type LimitKey, type PreviewChange, type PreviewTool } from '../../packages/shared/src/overlay.js';
+import {
+  applyOverlay,
+  compareStrictness,
+  limitChanges,
+  presetOverlay,
+  type ActionPreview,
+  type LimitKey,
+  type PreviewChange,
+  type PreviewTool,
+} from '../../packages/shared/src/overlay.js';
 
 /**
  * The chat's tools. Read tools return allow-listed fields of the live state (and of the evidence log for one
@@ -164,14 +173,25 @@ export const whsk = (raw: unknown) => units(raw, 18, 'WHSK');
 const wadPrice = (raw: unknown, unit: string) => units(raw, 18, unit);
 const iso = (ms: unknown) => (typeof ms === 'number' && Number.isFinite(ms) && Math.abs(ms) < 8.64e15 ? new Date(ms).toISOString() : null);
 const token = (v: unknown) => (typeof v === 'string' && TOKEN.test(v) ? v : null);
+const LEADING_CODE = /^([A-Z][A-Z0-9_]{2,63})(?=$|[\s:(,-])/;
+/** Reasons and errors may carry RPC or exchange text: pass a code only (the whole token, or its leading code). */
+const code = (v: unknown) => token(v) ?? (typeof v === 'string' ? (LEADING_CODE.exec(v)?.[1] ?? null) : null);
 const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
+const bool = (v: unknown) => (typeof v === 'boolean' ? v : null);
 const qty = (v: unknown, unit: string) => (typeof v === 'string' && DECIMAL.test(v) ? `${v} ${unit}` : null);
-const amountIn = (direction: unknown, raw: unknown) => (direction === 'BUY' ? usdt(raw) : direction === 'SELL' ? whsk(raw) : token(raw));
-const amountOut = (direction: unknown, raw: unknown) => (direction === 'BUY' ? whsk(raw) : direction === 'SELL' ? usdt(raw) : token(raw));
+const direction = (v: unknown) => (v === 'BUY' || v === 'SELL' ? v : null);
+const amountIn = (dir: unknown, raw: unknown) => (dir === 'BUY' ? usdt(raw) : dir === 'SELL' ? whsk(raw) : token(raw));
+const amountOut = (dir: unknown, raw: unknown) => (dir === 'BUY' ? whsk(raw) : dir === 'SELL' ? usdt(raw) : token(raw));
 const isRecord = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === 'object' && !Array.isArray(v);
 
+/** The fixed label of a known mode; anything else is reported as unknown, never echoed. */
+export function modeLabel(mode: unknown): string | null {
+  return typeof mode === 'string' && Object.hasOwn(MODE_LABEL, mode) ? MODE_LABEL[mode as LiveMode] : null;
+}
+
 function label(ctx: ToolContext, s: LiveState) {
-  return { mode: s.mode, dataLabel: MODE_LABEL[s.mode] ?? String(s.mode), quality: ctx.quality, updatedAt: iso(s.updatedAtMs) };
+  const known = modeLabel(s.mode);
+  return { mode: known ? s.mode : null, dataLabel: known ?? 'unknown mode', quality: ctx.quality, updatedAt: iso(s.updatedAtMs) };
 }
 
 const FIELD_NAME: Readonly<Record<LimitKey, string>> = {
@@ -206,49 +226,58 @@ export function limitText(field: LimitKey, value: string | number | boolean): st
 function limitsView(l: Partial<EffectiveLimits>) {
   return {
     ...(l.tradeSizeQuoteRaw !== undefined ? { tradeSize: usdt(l.tradeSizeQuoteRaw) } : {}),
-    ...(l.minNetEdgeBps !== undefined ? { minNetEdgeBps: l.minNetEdgeBps } : {}),
-    ...(l.cooldownSec !== undefined ? { cooldownSec: l.cooldownSec } : {}),
+    ...(l.minNetEdgeBps !== undefined ? { minNetEdgeBps: num(l.minNetEdgeBps) } : {}),
+    ...(l.cooldownSec !== undefined ? { cooldownSec: num(l.cooldownSec) } : {}),
     ...(l.inventoryCapRaw !== undefined ? { inventoryCap: whsk(l.inventoryCapRaw) } : {}),
-    ...(l.stopLossBps !== undefined ? { stopLossBps: l.stopLossBps } : {}),
-    ...(l.buysEnabled !== undefined ? { buysEnabled: l.buysEnabled } : {}),
-    ...(l.paused !== undefined ? { paused: l.paused } : {}),
+    ...(l.stopLossBps !== undefined ? { stopLossBps: num(l.stopLossBps) } : {}),
+    ...(l.buysEnabled !== undefined ? { buysEnabled: bool(l.buysEnabled) } : {}),
+    ...(l.paused !== undefined ? { paused: bool(l.paused) } : {}),
   };
 }
 
 function overlayView(o: Overlay | null, policyVersion: string | null) {
   if (!o) return null;
-  return { forPolicyVersion: o.policyVersion, appliesToThisPolicy: o.policyVersion === policyVersion, preset: o.preset, fields: limitsView(o), updatedAt: iso(o.updatedAtMs), source: o.source };
+  return {
+    forPolicyVersion: token(o.policyVersion),
+    appliesToThisPolicy: o.policyVersion === policyVersion,
+    preset: token(o.preset),
+    fields: limitsView(o),
+    updatedAt: iso(o.updatedAtMs),
+    source: token(o.source),
+  };
 }
 
 export function decisionView(d: LiveDecision) {
+  const dir = direction(d.direction);
   return {
-    seq: d.seq,
-    kind: d.kind,
-    reason: String(d.reason).slice(0, 120),
+    seq: num(d.seq),
+    kind: token(d.kind),
+    reason: code(d.reason),
     at: iso(d.atMs),
-    ...(d.direction ? { direction: d.direction } : {}),
-    ...(d.amountInRaw !== undefined ? { amountIn: amountIn(d.direction, d.amountInRaw) } : {}),
-    ...(d.amountOutRaw !== undefined ? { amountOut: amountOut(d.direction, d.amountOutRaw) } : {}),
-    ...(d.minOutRaw !== undefined ? { minOut: amountOut(d.direction, d.minOutRaw) } : {}),
-    ...(d.netBps !== undefined ? { netBps: d.netBps } : {}),
-    ...(d.txHash ? { txHash: d.txHash } : {}),
-    ...(d.blockNumber ? { blockNumber: d.blockNumber } : {}),
-    paper: d.paper,
-    evidenceHash: d.hash,
+    ...(dir ? { direction: dir } : {}),
+    ...(d.amountInRaw !== undefined ? { amountIn: amountIn(dir, d.amountInRaw) } : {}),
+    ...(d.amountOutRaw !== undefined ? { amountOut: amountOut(dir, d.amountOutRaw) } : {}),
+    ...(d.minOutRaw !== undefined ? { minOut: amountOut(dir, d.minOutRaw) } : {}),
+    ...(d.netBps !== undefined ? { netBps: num(d.netBps) } : {}),
+    ...(d.txHash ? { txHash: token(d.txHash) } : {}),
+    ...(d.blockNumber ? { blockNumber: token(d.blockNumber) } : {}),
+    paper: d.paper === true,
+    evidenceHash: token(d.hash),
   };
 }
 
 function edgeView(e: LiveEdge) {
+  const dir = direction(e.direction);
   return {
-    direction: e.direction,
-    amountIn: amountIn(e.direction, e.amountInRaw),
-    poolOut: amountOut(e.direction, e.poolOutRaw),
-    grossBps: e.grossBps,
-    gasBps: e.gasBps,
-    netBps: e.netBps,
-    thresholdBps: e.thresholdBps,
-    action: e.action,
-    reason: String(e.reason).slice(0, 120),
+    direction: dir,
+    amountIn: amountIn(dir, e.amountInRaw),
+    poolOut: amountOut(dir, e.poolOutRaw),
+    grossBps: num(e.grossBps),
+    gasBps: num(e.gasBps),
+    netBps: num(e.netBps),
+    thresholdBps: num(e.thresholdBps),
+    action: token(e.action),
+    reason: code(e.reason),
   };
 }
 
@@ -345,23 +374,25 @@ function getMarket(ctx: ToolContext): ToolResult {
     ...label(ctx, s),
     exchange: ex
       ? {
-          venue: ex.venue,
-          symbol: ex.symbol,
+          venue: token(ex.venue),
+          symbol: token(ex.symbol),
           bid: wadPrice(ex.bidWad, 'USDT per HSK'),
           ask: wadPrice(ex.askWad, 'USDT per HSK'),
           bidQty: qty(ex.bidQty, 'HSK'),
           askQty: qty(ex.askQty, 'HSK'),
           bidDepth: usdt(ex.bidDepthQuoteRaw),
           askDepth: usdt(ex.askDepthQuoteRaw),
-          spreadBps: ex.spreadBps,
+          spreadBps: num(ex.spreadBps),
           bookChangedAt: iso(ex.bookChangedAtMs),
           fetchedAt: iso(ex.fetchedAtMs),
         }
       : null,
-    pool: pool ? { venue: 'HSKSwap', pair: SUPPORTED_PAIR, fee: pool.fee, price: wadPrice(pool.priceWad, 'USDT per WHSK'), blockNumber: pool.blockNumber, blockTimestamp: pool.blockTimestamp } : null,
-    gap: gap ? { buyVsBidBps: gap.buyVsBidBps, sellVsAskBps: gap.sellVsAskBps, note: 'Raw gap before costs, in bps of the pool price.' } : null,
-    edges: (s.edges ?? []).map(edgeView),
-    gasPriceWei: s.market?.gasPriceWei ?? null,
+    pool: pool
+      ? { venue: 'HSKSwap', pair: SUPPORTED_PAIR, fee: num(pool.fee), price: wadPrice(pool.priceWad, 'USDT per WHSK'), blockNumber: token(pool.blockNumber), blockTimestamp: num(pool.blockTimestamp) }
+      : null,
+    gap: gap ? { buyVsBidBps: num(gap.buyVsBidBps), sellVsAskBps: num(gap.sellVsAskBps), note: 'Raw gap before costs, in bps of the pool price.' } : null,
+    edges: Array.isArray(s.edges) ? s.edges.map(edgeView) : [],
+    gasPriceWei: token(s.market?.gasPriceWei),
   });
 }
 
@@ -378,16 +409,16 @@ function getPosition(ctx: ToolContext): ToolResult {
       equity: usdt(p.equityQuoteRaw),
       startEquity: usdt(p.startEquityQuoteRaw),
       pnl: usdt(p.pnlQuoteRaw),
-      pnlBps: p.pnlBps,
+      pnlBps: num(p.pnlBps),
       peakEquity: usdt(p.peakEquityQuoteRaw),
-      drawdownBps: p.drawdownBps,
+      drawdownBps: num(p.drawdownBps),
       markedTo: 'POOL_EXIT_QUOTE: what the pool would pay for the whole WHSK position at the decision block',
       whskAtExchangeBid: p.exchangeBidValueQuoteRaw === null ? null : usdt(p.exchangeBidValueQuoteRaw),
       unhedged: true,
-      virtual: p.virtual,
-      raw: { quoteBalanceRaw: p.quoteBalanceRaw, riskBalanceRaw: p.riskBalanceRaw, equityQuoteRaw: p.equityQuoteRaw, pnlQuoteRaw: p.pnlQuoteRaw },
+      virtual: p.virtual === true,
+      raw: { quoteBalanceRaw: token(p.quoteBalanceRaw), riskBalanceRaw: token(p.riskBalanceRaw), equityQuoteRaw: token(p.equityQuoteRaw), pnlQuoteRaw: token(p.pnlQuoteRaw) },
     },
-    trades: s.counters?.trades ?? null,
+    trades: num(s.counters?.trades),
   });
 }
 
@@ -400,9 +431,9 @@ function getLimits(ctx: ToolContext): ToolResult {
   return ok({
     ...label(ctx, s),
     limits: {
-      source: l.source,
-      policyVersion: l.policyVersion,
-      sessionStatus: l.status,
+      source: token(l.source),
+      policyVersion: token(l.policyVersion),
+      sessionStatus: token(l.status),
       effective: limitsView(l.effective),
       base: limitsView(l.base),
       overlay: overlayView(s.overlay, l.policyVersion),
@@ -413,9 +444,9 @@ function getLimits(ctx: ToolContext): ToolResult {
         maxUtcDayGrossBuy: usdt(l.maxUtcDayGrossBuyQuoteRaw),
         maxRiskInventory: whsk(l.maxRiskInventoryRaw),
         maxSellPerTrade: whsk(l.maxSellPerTradeRiskRaw),
-        minTradeIntervalSec: l.minTradeIntervalSec,
-        maxQuoteSlippageBps: l.maxQuoteSlippageBps,
-        validUntil: iso(l.validUntil * 1000),
+        minTradeIntervalSec: num(l.minTradeIntervalSec),
+        maxQuoteSlippageBps: num(l.maxQuoteSlippageBps),
+        validUntil: typeof l.validUntil === 'number' ? iso(l.validUntil * 1000) : null,
         sessionGrossBuy: usdt(l.sessionGrossBuyQuoteRaw),
         dayGrossBuy: usdt(l.dayGrossBuyQuoteRaw),
       },
@@ -429,7 +460,7 @@ function listTargetAssets(ctx: ToolContext): ToolResult {
     assets: TARGET_ASSETS.map((a) => ({ ...a })),
     tradable: [SUPPORTED_PAIR],
     why: PAIR_REASON,
-    buysEnabled: effective ? effective.buysEnabled : null,
+    buysEnabled: effective ? bool(effective.buysEnabled) : null,
     inventoryCap: effective ? whsk(effective.inventoryCapRaw) : null,
   });
 }
@@ -468,32 +499,43 @@ function getStatus(ctx: ToolContext): ToolResult {
   const anchor = s.evidence?.lastAnchor ?? null;
   return ok({
     ...label(ctx, s),
-    ageSec: Number.isFinite(s.updatedAtMs) ? Math.max(0, Math.floor((ctx.now() - s.updatedAtMs) / 1000)) : null,
-    chainId: s.chainId,
+    ageSec: typeof s.updatedAtMs === 'number' && Number.isFinite(s.updatedAtMs) ? Math.max(0, Math.floor((ctx.now() - s.updatedAtMs) / 1000)) : null,
+    chainId: num(s.chainId),
     agent: a
       ? {
-          state: a.state,
+          state: token(a.state),
           heartbeatAt: iso(a.heartbeatAtMs),
-          loopIntervalMs: a.loopIntervalMs,
+          loopIntervalMs: num(a.loopIntervalMs),
           startedAt: iso(a.startedAtMs),
-          lastError: typeof a.lastError === 'string' ? a.lastError.slice(0, 160) : null,
-          riskService: a.riskService,
-          keys: a.keys,
+          lastError: code(a.lastError),
+          riskService: token(a.riskService),
+          keys: token(a.keys),
         }
       : null,
-    session: s.limits ? { status: s.limits.status, policyVersion: s.limits.policyVersion, limitsSource: s.limits.source } : null,
-    counters: s.counters ?? null,
+    session: s.limits ? { status: token(s.limits.status), policyVersion: token(s.limits.policyVersion), limitsSource: token(s.limits.source) } : null,
+    counters: s.counters
+      ? {
+          ticks: num(s.counters.ticks),
+          holds: num(s.counters.holds),
+          trades: num(s.counters.trades),
+          refusals: num(s.counters.refusals),
+          reverts: num(s.counters.reverts),
+          anchors: num(s.counters.anchors),
+        }
+      : null,
     evidence: s.evidence
       ? {
-          records: s.evidence.records,
-          head: s.evidence.head,
-          lastAnchor: anchor ? { seq: anchor.seq, txHash: anchor.txHash, blockNumber: anchor.blockNumber, paper: anchor.paper, at: iso(anchor.atMs) } : null,
+          records: num(s.evidence.records),
+          head: token(s.evidence.head),
+          lastAnchor: anchor
+            ? { seq: num(anchor.seq), txHash: token(anchor.txHash), blockNumber: token(anchor.blockNumber), paper: anchor.paper === true, at: iso(anchor.atMs) }
+            : null,
         }
       : null,
-    guard: s.guard,
-    anchor: s.anchor,
-    pool: s.pool,
-    explorer: s.explorer,
+    guard: token(s.guard),
+    anchor: token(s.anchor),
+    pool: token(s.pool),
+    explorer: token(s.explorer),
   });
 }
 
@@ -505,7 +547,7 @@ function changeText(c: PreviewChange): string {
 
 function looserNote(c: PreviewChange, l: LiveLimits): string {
   const base = limitText(c.field, l.base[c.field]);
-  const owner = l.source === 'ONCHAIN' ? "the on-chain policy (a transaction from the owner's wallet)" : "the paper session's limits";
+  const owner = ownerText(l);
   if (c.field === 'paused') {
     return c.pastBase
       ? `The base itself is paused; only the owner can resume it, by changing ${owner} or the agent configuration.`
@@ -521,6 +563,21 @@ function looserNote(c: PreviewChange, l: LiveLimits): string {
     return `The ${name} ${limitText(c.field, c.to)} is past the base of ${base}. Going past the base needs the owner to change ${owner} or the agent configuration; the chat cannot loosen limits.`;
   }
   return `The ${name} is ${limitText(c.field, c.from)} because of the overlay; the base allows ${base}. The chat only tightens: reset the overlay to return to the base, then ask again.`;
+}
+
+function ownerText(l: LiveLimits): string {
+  return l.source === 'ONCHAIN' ? "the on-chain policy (a transaction from the owner's wallet)" : "the paper session's limits";
+}
+
+/** Why a preset leaves some fields as they are: the values in force are already as strict, or stricter. */
+function keptNote(kept: PreviewChange[], preset: RiskPreset, l: LiveLimits): string {
+  const list = kept.map((c) => `${FIELD_NAME[c.field]} ${limitText(c.field, c.from)} (${preset}: ${limitText(c.field, c.to)})`).join(', ');
+  const heldByOverlay = kept.some((c) => compareStrictness(c.field, c.from, l.base[c.field]) > 0);
+  return [
+    `Kept as they are, already stricter than ${preset}: ${list}.`,
+    ...(kept.some((c) => c.pastBase) ? [`Going past the base needs the owner to change ${ownerText(l)} or the agent configuration.`] : []),
+    ...(heldByOverlay ? ['A value your overlay holds stricter stays until you reset the overlay.'] : []),
+  ].join(' ');
 }
 
 /** A request is either fixed values or a function of the values in force (a step); a string is a refusal reason. */
@@ -541,16 +598,25 @@ function preview(ctx: ToolContext, tool: PreviewTool, request: Request, preset: 
   }
   const requested = typeof request === 'function' ? request(current) : request;
   if (typeof requested === 'string') return fail('BAD_ARGUMENTS', requested);
-  const changes = limitChanges(current, l.base, requested);
+  const all = limitChanges(current, l.base, requested);
+  // A preset is clipped to the values in force: it applies the fields where it is stricter and keeps the rest, the
+  // way applyOverlay would. Single-field requests stay all or nothing.
+  const changes = preset ? all.filter((c) => c.direction === 'TIGHTER') : all;
+  const kept = preset ? all.filter((c) => c.direction === 'LOOSER') : [];
   if (changes.length === 0) {
+    if (preset) {
+      const note = kept.length ? `No change: the limits in force are already stricter than ${preset} or equal to it. ${keptNote(kept, preset, l)}` : `No change: the limits in force already match ${preset}.`;
+      return ok({ changed: false, note });
+    }
     const already = (Object.keys(requested) as LimitKey[]).map((k) => `${FIELD_NAME[k]} is already ${limitText(k, current[k])}`);
     return ok({ changed: false, note: `No change: ${already.join('; ')}.` });
   }
   const appliesNow = changes.every((c) => c.direction === 'TIGHTER');
+  // A preset keeps all five of its values; merging and applyOverlay never let the looser ones loosen anything.
   const overlay: Overlay = preset
     ? presetOverlay(preset, l.policyVersion, now, 'chat')
     : { policyVersion: l.policyVersion, preset: null, ...requested, updatedAtMs: now, source: 'chat' };
-  const notes = changes.filter((c) => c.direction === 'LOOSER').map((c) => looserNote(c, l));
+  const notes = [...changes.filter((c) => c.direction === 'LOOSER').map((c) => looserNote(c, l)), ...(preset && kept.length ? [keptNote(kept, preset, l)] : [])];
   const summary = `${title}: ${changes.map(changeText).join('; ')}. ${
     appliesNow ? 'Every change is tighter, so it applies as soon as the owner confirms it.' : 'Part of it is looser than the limits in force, so the chat cannot apply it.'
   }`;

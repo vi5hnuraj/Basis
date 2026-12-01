@@ -156,21 +156,47 @@ export function presetOverlay(preset: RiskPreset, policyVersion: string, nowMs: 
   return { policyVersion, preset, ...RISK_PRESETS[preset], updatedAtMs: nowMs, source };
 }
 
+const PRESET_KEYS = ['tradeSizeQuoteRaw', 'minNetEdgeBps', 'cooldownSec', 'inventoryCapRaw', 'stopLossBps'] as const;
+
+/**
+ * The first candidate preset whose five values the overlay gives, or null. With `base`, both sides are compared after
+ * clipping to it (what the agent would use); without it, the overlay must hold the preset's exact values.
+ */
+function presetLabel(candidates: (RiskPreset | null)[], overlay: Overlay, base: EffectiveLimits | undefined): RiskPreset | null {
+  for (const preset of candidates) {
+    if (preset === null) continue;
+    try {
+      if (base) {
+        const got = applyOverlay(base, overlay, overlay.policyVersion);
+        const want = applyOverlay(base, presetOverlay(preset, overlay.policyVersion, 0, 'chat'), overlay.policyVersion);
+        if (PRESET_KEYS.every((k) => got[k] === want[k])) return preset;
+      } else if (PRESET_KEYS.every((k) => overlay[k] === RISK_PRESETS[preset][k])) {
+        return preset;
+      }
+    } catch {
+      // A malformed base gives no label.
+    }
+  }
+  return null;
+}
+
 /**
  * Field-wise stricter of the overlay in force and a new one. An overlay in force for another policy version is
- * dropped. The preset label is the newest one given. Throws OVERLAY_INVALID when either overlay is malformed.
+ * dropped. A preset label (the new one first, then the one in force) is kept only when the merged fields give that
+ * preset's values, clipped to `base` when it is passed; otherwise it is null. Throws OVERLAY_INVALID when either
+ * overlay is malformed.
  */
-export function mergeOverlays(current: Overlay | null, next: Overlay): Overlay {
+export function mergeOverlays(current: Overlay | null, next: Overlay, base?: EffectiveLimits): Overlay {
   const n = parseOverlay(next);
-  if (current === null || current === undefined || current.policyVersion !== n.policyVersion) return n;
-  const c = parseOverlay(current);
-  const out: Overlay = { policyVersion: n.policyVersion, preset: n.preset ?? c.preset, updatedAtMs: n.updatedAtMs, source: n.source };
+  const c = current === null || current === undefined || current.policyVersion !== n.policyVersion ? null : parseOverlay(current);
+  const out: Overlay = { policyVersion: n.policyVersion, preset: null, updatedAtMs: n.updatedAtMs, source: n.source };
   for (const key of LIMIT_KEYS) {
-    const a = c[key];
+    const a = c?.[key];
     const b = n[key];
     const v = a === undefined ? b : b === undefined ? a : compareStrictness(key, b, a) > 0 ? b : a;
     if (v !== undefined) setLimit(out, key, v);
   }
+  out.preset = presetLabel([n.preset, c?.preset ?? null], out, base);
   return out;
 }
 
