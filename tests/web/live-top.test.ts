@@ -222,7 +222,7 @@ describe('EdgeMeter', () => {
     expect(html).toContain('aria-valuemax="10"');
     expect(html).toContain('aria-valuenow="8"');
     expect(html).toContain('aria-valuetext="net +8 bps, needs 10 · HOLD"');
-    expect(html).toContain('width:53.3%');
+    expect(html).toContain('width:80%');
     expect(html).toContain('gt-edge-fill--near');
     expect(html).toContain('edge below minimum');
   });
