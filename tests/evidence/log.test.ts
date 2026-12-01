@@ -211,3 +211,192 @@ describe('EvidenceLog', () => {
     expect(e.hash).toBe(recordHash(e.record));
   });
 });
+
+describe('EvidenceLog failure handling', () => {
+  type Real = typeof import('node:fs/promises');
+  // Wraps the real file so a test can fail the write (after a partial write), the fsync, or short-write.
+  const faulty = (mode: 'write' | 'sync' | 'short', failTruncate = false) => {
+    let armed = false;
+    const fs = {
+      async open(p: string, flags: 'a') {
+        const real: Real = await import('node:fs/promises');
+        const h = await real.open(p, flags);
+        return {
+          async write(data: Buffer) {
+            if (!armed) return h.write(data);
+            if (mode === 'write') {
+              await h.write(data.subarray(0, Math.floor(data.length / 2)));
+              throw Object.assign(Error('ENOSPC'), { code: 'ENOSPC' });
+            }
+            if (mode === 'short') {
+              const r = await h.write(data.subarray(0, 10));
+              return { bytesWritten: r.bytesWritten };
+            }
+            return h.write(data);
+          },
+          async sync() {
+            if (armed && mode === 'sync') throw Object.assign(Error('EIO'), { code: 'EIO' });
+            return h.sync();
+          },
+          close: () => h.close(),
+        };
+      },
+      async truncate(p: string, n: number) {
+        if (armed && failTruncate) throw Error('truncate failed');
+        const real: Real = await import('node:fs/promises');
+        return real.truncate(p, n);
+      },
+    };
+    return { fs, arm: () => (armed = true) };
+  };
+
+  for (const mode of ['write', 'sync', 'short'] as const) {
+    it(`a failed ${mode} poisons the log and leaves no duplicate seq or fragment`, async () => {
+      const f = faulty(mode);
+      const log = await EvidenceLog.open(path, { fs: f.fs });
+      await log.appendEvent(eventInput(0));
+      const good = readFileSync(path, 'utf8');
+      f.arm();
+      await expect(log.appendEvent(eventInput(1))).rejects.toThrow();
+      expect(log.records).toBe(1);
+      expect(readFileSync(path, 'utf8')).toBe(good);
+      await expect(log.appendEvent(eventInput(2))).rejects.toThrow('EVIDENCE_LOG_POISONED');
+      await log.close();
+
+      const again = await EvidenceLog.open(path);
+      expect(again.records).toBe(1);
+      const next = await again.appendEvent(eventInput(3));
+      expect(next.record.seq).toBe(1);
+      await again.close();
+      expect(verifyEvidenceLog(readFileSync(path, 'utf8'), { prev: GENESIS, seq: 0 })).toMatchObject({ ok: true, records: 2 });
+    });
+  }
+
+  it('recovers on reopen even when the truncate itself fails', async () => {
+    const f = faulty('write', true);
+    const log = await EvidenceLog.open(path, { fs: f.fs });
+    await log.appendEvent(eventInput(0));
+    f.arm();
+    await expect(log.appendEvent(eventInput(1))).rejects.toThrow('ENOSPC');
+    await log.close();
+    const again = await EvidenceLog.open(path);
+    expect(again.records).toBe(1);
+    expect(readdirSync(join(dir, 'nested')).some((n) => n.includes('.torn-'))).toBe(true);
+    await again.close();
+  });
+});
+
+describe('EvidenceLog untrusted records', () => {
+  it('refuses records with missing fields or non-canonical values, without a raw TypeError', async () => {
+    const log = await EvidenceLog.open(path);
+    const gap = buildGapEvidence(gapInput(), GENESIS, 0).evidence;
+    const { exchange: _x, ...noExchange } = gap;
+    const ev = () => buildEvent(log.slot(), eventInput()).record;
+    const bad: unknown[] = [
+      null,
+      42,
+      {},
+      { schema: 'basis-event/1', seq: 0, prev: GENESIS },
+      { ...ev(), kind: 'NOPE' },
+      { ...ev(), data: { a: 1n } },
+      { ...ev(), data: { a: undefined } },
+      { ...ev(), data: { a: Number.NaN } },
+      noExchange,
+      { ...gap, quote: { ...gap.quote, direction: 'SIDEWAYS' } },
+    ];
+    for (const r of bad) {
+      await expect(log.append(r as never)).rejects.toThrow(/EVIDENCE_RECORD_INVALID|EVIDENCE_NOT_CANONICAL/);
+    }
+    expect(log.records).toBe(0);
+    await log.close();
+  });
+
+  it('verifyEvidenceLog reports a structurally damaged gap record instead of throwing', () => {
+    const gap = buildGapEvidence(gapInput(), GENESIS, 0).evidence;
+    const { exchange: _x, ...noExchange } = gap;
+    const r = verifyEvidenceLog(`${JSON.stringify(noExchange)}\n`);
+    expect(r.ok).toBe(false);
+    expect(r.problems.join('\n')).toMatch(/record 0: damaged \(bad field exchange\)/);
+  });
+
+  it('open reports a damaged record as EVIDENCE_LOG_CORRUPT', async () => {
+    const gap = buildGapEvidence(gapInput(), GENESIS, 0).evidence;
+    const { pool: _p, ...noPool } = gap;
+    await EvidenceLog.open(path).then((l) => l.close()); // creates the directory
+    writeFileSync(path, `${JSON.stringify(noPool)}\n`);
+    await expect(EvidenceLog.open(path)).rejects.toThrow(/EVIDENCE_LOG_CORRUPT: record 0: damaged/);
+  });
+});
+
+describe('EvidenceLog lifecycle and copies', () => {
+  it('close is idempotent and leaves a lock that now belongs to someone else', async () => {
+    const log = await EvidenceLog.open(path);
+    await log.close();
+    await log.close();
+    writeFileSync(`${path}.lock`, '2147483646');
+    await log.close();
+    expect(readFileSync(`${path}.lock`, 'utf8')).toBe('2147483646');
+    await expect(log.appendEvent(eventInput())).rejects.toThrow('EVIDENCE_LOG_CLOSED');
+  });
+
+  it('close does not remove a lock that now belongs to another pid', async () => {
+    const log = await EvidenceLog.open(path);
+    writeFileSync(`${path}.lock`, '2147483646');
+    await log.close();
+    expect(readFileSync(`${path}.lock`, 'utf8')).toBe('2147483646');
+  });
+
+  it('returns frozen copies, so a caller cannot corrupt the tail', async () => {
+    const log = await EvidenceLog.open(path);
+    const { record } = await log.appendEvent({ ...eventInput(), data: { nested: { a: 1 } } });
+    expect(Object.isFrozen(record)).toBe(true);
+    expect(() => {
+      (record.data as { nested: { a: number } }).nested.a = 2;
+    }).toThrow();
+    expect((log.tail(1)[0] as typeof record).data).toEqual({ nested: { a: 1 } });
+    // a record handed to append() is copied too
+    const built = buildEvent(log.slot(), eventInput(1));
+    await log.append(built.record);
+    built.record.data.mode = 'CHANGED';
+    expect((log.tail(1)[0] as typeof record).data.mode).toBe('PAPER_VIRTUAL');
+    await log.close();
+  });
+
+  it('repairs a final record that only lacks its newline', async () => {
+    const log = await EvidenceLog.open(path);
+    const a = await log.appendEvent(eventInput(0));
+    await log.close();
+    const next = buildEvent({ seq: 1, prev: a.hash }, eventInput(1));
+    appendFileSync(path, JSON.stringify(next.record)); // no newline
+    const again = await EvidenceLog.open(path);
+    expect(again.records).toBe(2);
+    expect(again.head).toBe(next.hash);
+    const third = await again.appendEvent(eventInput(2));
+    expect(third.record.seq).toBe(2);
+    await again.close();
+    expect(readFileSync(path, 'utf8').endsWith('\n')).toBe(true);
+    expect(verifyEvidenceLog(readFileSync(path, 'utf8'), { prev: GENESIS, seq: 0 })).toMatchObject({ ok: true, records: 3 });
+    expect(readdirSync(join(dir, 'nested')).some((n) => n.includes('.torn-'))).toBe(false);
+  });
+
+  it('keeps only the last 500 records in memory but all on disk', async () => {
+    await EvidenceLog.open(path).then((l) => l.close());
+    let prev: `0x${string}` = GENESIS;
+    let text = '';
+    for (let i = 0; i < 510; i++) {
+      const b = buildEvent({ seq: i, prev }, eventInput(i));
+      text += `${JSON.stringify(b.record)}\n`;
+      prev = b.hash;
+    }
+    writeFileSync(path, text);
+    const log = await EvidenceLog.open(path);
+    expect(log.records).toBe(510);
+    expect(log.tail(1000)).toHaveLength(500);
+    expect(log.tail(1)[0]!.seq).toBe(509);
+    expect(log.tail(1000).at(-1)!.seq).toBe(10);
+    await log.appendEvent(eventInput(510));
+    expect(log.tail(1000)).toHaveLength(500);
+    expect(log.tail(1000).at(-1)!.seq).toBe(11);
+    await log.close();
+  });
+});

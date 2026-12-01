@@ -103,7 +103,7 @@ export const recordHash = (r: EvidenceRecord): Hex => keccak256(toBytes(canonica
 export const evidenceHash = (e: GapEvidence): Hex => recordHash(e);
 
 /** Rejects what canonical JSON would silently drop or mangle (undefined, bigint, NaN, functions, cycles). */
-function assertJsonValue(v: unknown, path: string, seen: Set<object>): void {
+export function assertJsonValue(v: unknown, path: string, seen: Set<object> = new Set()): void {
   if (v === null || typeof v === 'string' || typeof v === 'boolean') return;
   if (typeof v === 'number') {
     if (!Number.isFinite(v)) throw Error(`EVIDENCE_NOT_CANONICAL: ${path} is not finite`);
@@ -219,6 +219,72 @@ export function buildGapEvidence(input: GapEvidenceInput, prev: Hex, seq: number
   return { evidence, hash: evidenceHash(evidence) };
 }
 
+const EVENT_KINDS: ReadonlySet<string> = new Set<AgentEventKind>([
+  'START', 'HOLD', 'REFUSED', 'PAPER_FILL', 'TX_SENT', 'TX_MINED', 'TX_REVERTED', 'TX_DROPPED',
+  'REDUCE_ONLY', 'STOP', 'KILL', 'ANCHOR', 'OVERLAY', 'MODE', 'MODEL', 'ERROR', 'SHUTDOWN', 'SIGNED',
+]);
+
+const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
+const isStr = (v: unknown): v is string => typeof v === 'string';
+const isNum = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
+const isHex32 = (v: unknown): boolean => isStr(v) && /^0x[0-9a-fA-F]{64}$/.test(v);
+
+/** Every named field of `o` must satisfy its predicate. Returns the first offending path, or null. */
+function firstBad(o: Record<string, unknown>, fields: Record<string, (v: unknown) => boolean>, at: string): string | null {
+  for (const [k, ok] of Object.entries(fields)) if (!ok(o[k])) return `${at}${k}`;
+  return null;
+}
+
+/**
+ * Structural check of an untrusted record: the fields the hash chain and the edge model read must exist with
+ * the right primitive types. Returns the first problem, or null. It does not check the numbers' meaning.
+ */
+export function recordShapeProblem(r: unknown): string | null {
+  if (!isObj(r)) return 'not an object';
+  if (r.schema !== 'basis-event/1' && r.schema !== 'basis-gap-evidence/1') return `unknown schema ${JSON.stringify(r.schema)}`;
+  const head = firstBad(r, { seq: (v) => isNum(v) && Number.isInteger(v) && v >= 0, prev: isHex32, chainId: isNum }, '');
+  if (head) return `bad field ${head}`;
+  const blockOk = (v: unknown) =>
+    isObj(v) && firstBad(v, { number: isStr, hash: isHex32, timestamp: isNum }, '') === null;
+  if (r.schema === 'basis-event/1') {
+    const bad = firstBad(
+      r,
+      {
+        atMs: isNum,
+        kind: (v) => isStr(v) && EVENT_KINDS.has(v),
+        block: (v) => v === null || blockOk(v),
+        data: isObj,
+      },
+      '',
+    );
+    return bad ? `bad field ${bad}` : null;
+  }
+  if (r.schema === 'basis-gap-evidence/1') {
+    const sub = (_name: string, fields: Record<string, (v: unknown) => boolean>) => (v: unknown) =>
+      isObj(v) && firstBad(v, fields, '') === null;
+    const bad = firstBad(
+      r,
+      {
+        decidedAtMs: isNum,
+        block: blockOk,
+        pool: sub('pool', { address: isStr, fee: isNum, sqrtPriceX96: isStr, tick: isNum, liquidity: isStr }),
+        gasPriceWei: isStr,
+        exchange: sub('exchange', {
+          venue: isStr, symbol: isStr, source: isStr, fetchedAtMs: isNum, bookChangedAtMs: isNum,
+          bidWad: isStr, askWad: isStr, bidQty: isStr, askQty: isStr,
+        }),
+        quote: sub('quote', { direction: (v) => v === 'BUY' || v === 'SELL', amountInRaw: isStr, poolOutRaw: isStr, quoter: isStr }),
+        params: sub('params', { minNetEdgeBps: isNum, safetyBufferBps: isNum, maxQuoteSlippageBps: isNum, gasUnits: isStr }),
+        result: (v) => v === null || isObj(v),
+        decision: sub('decision', { action: (v) => v === 'SIGN' || v === 'REFUSE' || v === 'HOLD', reasonCode: isStr }),
+      },
+      '',
+    );
+    return bad ? `bad field ${bad}` : null;
+  }
+  return `unknown schema ${JSON.stringify(r.schema)}`;
+}
+
 /** Re-runs the edge model on a record's recorded inputs and compares it with the recorded result. */
 export function recomputeEdge(e: GapEvidence): { ok: boolean; mismatches: string[] } {
   let edge: EdgeResult | null;
@@ -294,11 +360,12 @@ export function verifyEvidenceLog(text: string, start?: { prev: Hex; seq: number
   const chain = verifyChain(records, from);
   if (!chain.ok) problems.push(`record ${chain.brokenAt}: chain broken (${chain.reason})`);
   records.forEach((r, i) => {
-    if (r.schema === 'basis-event/1') return;
-    if (r.schema !== 'basis-gap-evidence/1') {
-      problems.push(`record ${i}: unknown schema ${JSON.stringify((r as { schema?: unknown }).schema)}`);
+    const shape = recordShapeProblem(r);
+    if (shape) {
+      problems.push(`record ${i}: ${shape.startsWith('unknown schema') ? shape : `damaged (${shape})`}`);
       return;
     }
+    if (r.schema === 'basis-event/1') return;
     const check = recomputeEdge(r);
     if (!check.ok) problems.push(`record ${i}: edge does not recompute (${check.mismatches.join(', ')})`);
   });
