@@ -116,7 +116,29 @@ describe('mergeOverlays', () => {
   it('keeps the stricter value of each field and the union of the fields', () => {
     const current = { ...overlay({ tradeSizeQuoteRaw: '5000000', cooldownSec: 900 }), preset: 'CONSERVATIVE' as const };
     const next = { ...overlay({ tradeSizeQuoteRaw: '10000000', paused: true }), updatedAtMs: 9 };
-    expect(mergeOverlays(current, next)).toEqual({ policyVersion: '1', preset: 'CONSERVATIVE', tradeSizeQuoteRaw: '5000000', cooldownSec: 900, paused: true, updatedAtMs: 9, source: 'chat' });
+    // The merged values are not CONSERVATIVE's, so the label goes.
+    expect(mergeOverlays(current, next)).toEqual({ policyVersion: '1', preset: null, tradeSizeQuoteRaw: '5000000', cooldownSec: 900, paused: true, updatedAtMs: 9, source: 'chat' });
+  });
+
+  it('keeps a preset label only while the merged fields give that preset', () => {
+    const balanced = presetOverlay('BALANCED', '1', 1, 'chat');
+    expect(mergeOverlays(null, balanced).preset).toBe('BALANCED');
+    // Pausing does not touch the five preset fields.
+    expect(mergeOverlays(balanced, overlay({ paused: true })).preset).toBe('BALANCED');
+    expect(mergeOverlays(balanced, overlay({ tradeSizeQuoteRaw: '5000000' })).preset).toBeNull();
+    // The stricter preset wins field by field, and so does its label.
+    expect(mergeOverlays(presetOverlay('CONSERVATIVE', '1', 1, 'chat'), presetOverlay('AGGRESSIVE', '1', 2, 'chat')).preset).toBe('CONSERVATIVE');
+    // A label claimed by a partial overlay is dropped.
+    expect(mergeOverlays(null, { ...overlay({ cooldownSec: 300 }), preset: 'BALANCED' }).preset).toBeNull();
+  });
+
+  it('compares after clipping to the base when the base is given', () => {
+    // AGGRESSIVE clipped to this base is the base itself.
+    expect(mergeOverlays(null, presetOverlay('AGGRESSIVE', '1', 1, 'chat'), base).preset).toBe('AGGRESSIVE');
+    // BALANCED's 25 USDT and 1,500 WHSK equal the base, so its two tightened fields are enough.
+    expect(mergeOverlays(null, { ...overlay({ minNetEdgeBps: 25, cooldownSec: 300 }), preset: 'BALANCED' }, base).preset).toBe('BALANCED');
+    expect(mergeOverlays(overlay({ cooldownSec: 900 }), presetOverlay('BALANCED', '1', 1, 'chat'), base).preset).toBeNull();
+    expect(mergeOverlays(null, presetOverlay('BALANCED', '1', 1, 'chat'), { ...base, stopLossBps: Number.NaN }).preset).toBeNull();
   });
 
   it('drops an overlay in force for another policy version', () => {
