@@ -16,9 +16,9 @@ interface Vm {
 ///      wrong venue. This script never reads a private key: pick how to sign on the command line
 ///      (`--account <keystore>`, `--ledger`, ...). See docs/DEPLOY_RUNBOOK.md.
 ///
-///        OWNER_ADDRESS=0x... forge script script/Deploy.s.sol:Deploy \
+///        OWNER_ADDRESS=0x... forge script script/DeployGuard.s.sol:DeployGuard \
 ///          --rpc-url https://mainnet.hsk.xyz --account <keystore> --broadcast
-contract Deploy {
+contract DeployGuard {
     Vm private constant vm = Vm(address(uint160(uint256(keccak256("hevm cheat code")))));
 
     address internal constant WHSK = 0xB210D2120d57b758EE163cFfb43e73728c471Cf1;
