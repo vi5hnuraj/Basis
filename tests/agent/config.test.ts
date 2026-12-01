@@ -4,6 +4,7 @@ import { homedir, tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { getAddress } from 'viem';
+import { generatePrivateKey } from 'viem/accounts';
 import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 import { expandHome, loadConfig, strategyPolicyHash, type AgentConfig, type KeySource } from '../../apps/agent/src/config.js';
 
@@ -83,7 +84,7 @@ const DEFAULTS: Omit<AgentConfig, 'dataDir'> = {
       maxIntentTtlSec: 60,
     },
   },
-  model: { enabled: false, endpoint: 'http://127.0.0.1:11434/v1/chat/completions', model: 'qwen2.5', timeoutMs: 4_000 },
+  model: { enabled: false, endpoint: 'http://127.0.0.1:11434/v1/chat/completions', model: 'llama3.2', timeoutMs: 4_000 },
   keys: { strategy: { kind: 'ephemeral' }, risk: { kind: 'ephemeral' }, relayer: { kind: 'ephemeral' } },
 };
 
@@ -165,6 +166,85 @@ describe('config file', () => {
 
   it('accepts a UTF-8 byte order mark (PowerShell writes one)', () => {
     expect(load(`${BOM}${JSON.stringify({ gap: { minNetEdgeBps: 30 } })}`).gap.minNetEdgeBps).toBe(30);
+  });
+
+  it('reports a JSON syntax error by line number only, never quoting the file', () => {
+    const secret = generatePrivateKey().slice(2);
+    // V8 quotes the input around an unexpected token; none of it may reach the error.
+    const quoted = invalid(`{ "keys": x${secret} }`);
+    expect(quoted).toMatch(/^CONFIG_INVALID: .* is not valid JSON$/);
+    expect(quoted).not.toContain(secret.slice(0, 12));
+    const positioned = invalid(`{\n  "dataDir": "${secret}"\n  "mode": "LIVE"\n}`);
+    expect(positioned).toMatch(/^CONFIG_INVALID: .* is not valid JSON \(line 3\)$/);
+    expect(positioned).not.toContain(secret.slice(0, 12));
+  });
+});
+
+const nest = (path: readonly string[], value: unknown): Record<string, unknown> =>
+  path.reduceRight<unknown>((inner, key) => ({ [key]: inner }), value) as Record<string, unknown>;
+const objectPaths = (o: object, at: string[] = []): { leaves: string[][]; objects: string[][] } =>
+  Object.entries(o).reduce<{ leaves: string[][]; objects: string[][] }>(
+    (acc, [k, v]) => {
+      if (v === null || typeof v !== 'object') return { ...acc, leaves: [...acc.leaves, [...at, k]] };
+      const inner = objectPaths(v, [...at, k]);
+      return { leaves: [...acc.leaves, ...inner.leaves], objects: [...acc.objects, [...at, k], ...inner.objects] };
+    },
+    { leaves: [], objects: [] },
+  );
+
+describe('malformed values', () => {
+  // The fields that cross-field rules compare as bigints. zod v4 runs those rules even after a field check failed.
+  const RAW_COMPARED = [
+    ['gap', 'minTradeQuoteRaw'],
+    ['gap', 'targetTradeQuoteRaw'],
+    ['paperVirtual', 'startRiskRaw'],
+    ['paperVirtual', 'policy', 'maxBuyPerTradeQuoteRaw'],
+    ['paperVirtual', 'policy', 'maxSessionGrossBuyQuoteRaw'],
+    ['paperVirtual', 'policy', 'maxRiskInventoryRaw'],
+  ] as const;
+
+  it.each(['5e6', '1.5', '25,000,000', '25_000_000'])('a raw amount spelt %s is CONFIG_INVALID at its own path', (spelling) => {
+    for (const path of RAW_COMPARED) {
+      expect(invalid(nest(path, spelling))).toContain(`${path.join('.')}: expected a decimal integer string`);
+    }
+  });
+
+  it('no malformed value anywhere, in any mode, throws anything but CONFIG_INVALID', () => {
+    const bad: unknown[] = ['5e6', '1.5', '25,000,000', '25_000_000', '', '-1', 'x', '0x', -1, 1.5, 1e21, true, null, [], {}, '9'.repeat(100)];
+    const live = { mode: 'LIVE', guard: GUARD, anchor: ANCHOR, keys: onchainKeys };
+    const { leaves, objects } = objectPaths(DEFAULTS);
+    let checked = 0;
+    for (const base of [{}, live]) {
+      for (const path of [...leaves, ...objects]) {
+        for (const value of bad) {
+          const json = { ...base, ...nest(path, value) };
+          try {
+            load(json);
+          } catch (err) {
+            expect((err as Error).message, `${path.join('.')} = ${JSON.stringify(value)}`).toMatch(/^CONFIG_INVALID: /);
+          }
+          checked++;
+        }
+      }
+    }
+    expect(checked).toBeGreaterThan(2_000);
+  });
+});
+
+describe('values that look like a private key', () => {
+  const key = generatePrivateKey();
+  const bare = key.slice(2);
+
+  it.each([
+    ['keys.strategy.path', { keys: { strategy: { kind: 'keystore', path: `/home/me/${bare}.json`, passwordEnv: 'PW' } } }],
+    ['keys.strategy.passwordEnv', { keys: { strategy: { kind: 'keystore', path: '/keys/s.json', passwordEnv: `k${bare}` } } }],
+    ['keys.risk.path', { keys: { risk: { kind: 'envFile', path: key, variable: 'RISK_KEY' } } }],
+    ['keys.risk.variable', { keys: { risk: { kind: 'envFile', path: '/keys/r.env', variable: `v${bare}` } } }],
+    ['dataDir', { dataDir: `data/${bare}` }],
+  ])('in %s, are refused without being repeated', (field, json) => {
+    const message = invalid(json);
+    expect(message).toContain(`${field}: holds 64 hex digits in a row`);
+    expect(message.toLowerCase()).not.toContain(bare.slice(0, 12).toLowerCase());
   });
 });
 
@@ -281,6 +361,20 @@ describe('cross-field rules', () => {
     expect(invalid({ risk: { url: 'https://127.0.0.1:8787' } })).toContain('risk.url');
   });
 
+  it('tx ceilings: gas at most 2,000,000 and a fee cap at most 100,000 gwei', () => {
+    expect(load({ tx: { gas: '2000000', maxFeePerGasCapWei: '100000000000000' } }).tx).toMatchObject({ gas: '2000000', maxFeePerGasCapWei: '100000000000000' });
+    expect(invalid({ tx: { gas: '4000000' } })).toContain('tx.gas'); // the default with one digit too many
+    expect(invalid({ tx: { gas: '2000001' } })).toContain('tx.gas');
+    expect(invalid({ tx: { maxFeePerGasCapWei: '100000000000001' } })).toContain('tx.maxFeePerGasCapWei');
+  });
+
+  it('LIVE needs at least one confirmation; the paper modes may use 0 (the local fork mines on demand)', () => {
+    const liveBase = { mode: 'LIVE', guard: GUARD, anchor: ANCHOR, keys: onchainKeys };
+    expect(invalid({ ...liveBase, tx: { confirmations: 0 } })).toContain('tx.confirmations: must be at least 1 in LIVE mode');
+    expect(load({ ...liveBase, tx: { confirmations: 1 } }).tx.confirmations).toBe(1);
+    expect(load({ mode: 'PAPER_ONCHAIN', guard: GUARD, keys: onchainKeys, tx: { confirmations: 0 } }).tx.confirmations).toBe(0);
+  });
+
   it('RPC endpoints are https, or plain http only on this machine', () => {
     expect(invalid({ rpc: { primary: 'http://node.example:8545' } })).toContain('rpc.primary');
     expect(load({ rpc: { primary: 'http://127.0.0.1:8546', secondary: 'http://localhost:8545' } }).rpc.primary).toBe('http://127.0.0.1:8546');
@@ -338,7 +432,7 @@ describe('strategyPolicyHash', () => {
       intent: { ttlSec: 10 },
       anchoring: { everyRecords: 5, onTrade: false },
       paperVirtual: { ...base.paperVirtual, startQuoteRaw: '1' },
-      model: { ...base.model, enabled: true },
+      model: { ...base.model, enabled: true, model: 'qwen2.5' },
       keys: onchainKeys,
     };
     expect(strategyPolicyHash(other)).toBe(DEFAULT_POLICY_HASH);
@@ -374,6 +468,8 @@ describe('shipped config files', () => {
     expect(cfg.mode).toBe('LIVE');
     expect(cfg.guard).toBe(GUARD);
     expect(cfg.anchor).toBe(ANCHOR);
+    expect(cfg.model.model).toBe('llama3.2');
+    expect(cfg.tx.confirmations).toBeGreaterThanOrEqual(1);
     const sources = [cfg.keys.strategy, cfg.keys.risk, cfg.keys.relayer];
     for (const k of sources) {
       expect(k.kind).toBe('keystore');
@@ -428,6 +524,15 @@ describe('policy-hash CLI', () => {
     expect(r.status).toBe(1);
     expect(r.stderr).toContain('CONFIG_INVALID: ');
     expect(r.stdout).toBe('');
+  });
+
+  it('never prints a private key pasted into a key path (it would otherwise appear in the signer notes)', () => {
+    const bare = generatePrivateKey().slice(2);
+    const file = configFile({ keys: { strategy: { kind: 'keystore', path: `~/.foundry/keystores/${bare}`, passwordEnv: 'PW' } } });
+    const r = run([file]);
+    expect(r.status).toBe(1);
+    expect(r.stderr).toContain('keys.strategy.path: holds 64 hex digits in a row');
+    expect(`${r.stdout}${r.stderr}`).not.toContain(bare.slice(0, 12));
   });
 });
 

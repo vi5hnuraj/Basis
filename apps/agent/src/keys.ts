@@ -1,5 +1,6 @@
 import { createDecipheriv, pbkdf2Sync, scryptSync, timingSafeEqual } from 'node:crypto';
-import { readFile, realpath } from 'node:fs/promises';
+import type { Stats } from 'node:fs';
+import { readFile, realpath, stat } from 'node:fs/promises';
 import { isAbsolute, relative, resolve, sep } from 'node:path';
 import { concat, isAddress, keccak256, type Address, type Hex } from 'viem';
 import { generatePrivateKey, privateKeyToAccount, type PrivateKeyAccount } from 'viem/accounts';
@@ -7,14 +8,19 @@ import { expandHome, type KeySource } from './config.js';
 
 /**
  * Signing keys for the three roles. Key material never leaves this module except inside the viem account: no error
- * message, log line or return value carries a private key or a password (errors name the role, the file and the env
- * variable, never a value).
+ * message, log line or return value carries a private key or a password. Errors name the role, the file and the config
+ * field, never a value, and hide any run of 64+ hex digits.
  */
 export type Role = 'strategy' | 'risk' | 'relayer';
 
 const SECP256K1_N = 0xfffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364141n;
-// The geth "standard" keystore (n = 2^18, r = 8) needs 256 MiB; a file asking for more than 1 GiB is refused, not run.
+// Work bounds, so a hostile file cannot pin the CPU or exhaust memory: the geth "standard" keystore (N = 2^18, r = 8,
+// p = 1) is N*r*p = 2^21 and 256 MiB. Up to twice that work (about 4 s here) and 1 GiB is run; anything more is refused.
+const MAX_SCRYPT_WORK = 2 ** 22;
 const MAX_SCRYPT_MEMORY = 2 ** 30;
+const MAX_SCRYPT_R = 32;
+const MAX_SCRYPT_P = 16;
+// About 3 s for a 32-byte key; pbkdf2 keystores commonly use 262,144.
 const MAX_PBKDF2_ROUNDS = 10_000_000;
 
 type Kdf = { kind: 'scrypt'; n: number; r: number; p: number; dklen: number; salt: Buffer } | { kind: 'pbkdf2'; c: number; dklen: number; salt: Buffer };
@@ -46,13 +52,14 @@ function parseKeystore(json: unknown): Keystore {
   if (!isObject(c) || c.cipher !== 'aes-128-ctr' || !isObject(c.cipherparams) || !isObject(c.kdfparams)) return unsupported();
   const kp = c.kdfparams;
   const base = { iv: hexBytes(c.cipherparams.iv, 16), ciphertext: hexBytes(c.ciphertext, 32), mac: hexBytes(c.mac, 32) };
-  const dklen = intIn(kp.dklen, 32, 1024);
+  // Exactly the 32 bytes the format uses (16 for AES, 16 for the MAC); a longer key only multiplies the work.
+  const dklen = intIn(kp.dklen, 32, 32);
   const salt = hexBytes(kp.salt, 1, 1024);
   if (c.kdf === 'scrypt') {
-    const n = intIn(kp.n, 2, 2 ** 30);
-    const r = intIn(kp.r, 1, 1024);
-    const p = intIn(kp.p, 1, 1024);
-    if ((n & (n - 1)) !== 0 || scryptMemory(n, r, p) > MAX_SCRYPT_MEMORY) return unsupported();
+    const n = intIn(kp.n, 2, 2 ** 22);
+    const r = intIn(kp.r, 1, MAX_SCRYPT_R);
+    const p = intIn(kp.p, 1, MAX_SCRYPT_P);
+    if ((n & (n - 1)) !== 0 || n * r * p > MAX_SCRYPT_WORK || scryptMemory(n, r, p) > MAX_SCRYPT_MEMORY) return unsupported();
     return { ...base, kdf: { kind: 'scrypt', n, r, p, dklen, salt } };
   }
   if (c.kdf === 'pbkdf2') {
@@ -106,8 +113,10 @@ export function decryptKeystoreV3(json: unknown, password: string): Hex {
   }
 }
 
+// Details echo paths and variable names. A key pasted into one of those fields must not come back out (the config
+// refuses such values; this covers a KeySource built by hand), so any run of 64+ hex digits is hidden.
 const fail = (code: string, detail: string): never => {
-  throw Error(`${code}: ${detail}`);
+  throw Error(`${code}: ${detail.replace(/[0-9a-fA-F]{64,}/g, '<hidden: 64+ hex digits>')}`);
 };
 const errnoCode = (err: unknown) => (err as NodeJS.ErrnoException | null)?.code ?? 'error';
 
@@ -133,6 +142,15 @@ async function keyFile(role: Role, path: string, repoRoot: string): Promise<stri
     // A root that does not exist cannot contain the file; compare against the resolved path.
   }
   if (isInside(root, real)) fail('KEY_FILE_INSIDE_REPO', `${role} key file must live outside the repository: ${real}`);
+  let st: Stats;
+  try {
+    st = await stat(real);
+  } catch (err) {
+    return fail('KEY_FILE_UNREADABLE', `${role} key file ${real} (${errnoCode(err)})`);
+  }
+  if (!st.isFile()) fail('KEY_FILE_UNREADABLE', `${role} key file is not a regular file: ${real}`);
+  // A hard link has no "real" path to compare: another name for the same file could sit inside the repository.
+  if (st.nlink > 1) fail('KEY_FILE_HARDLINKED', `${role} key file has ${st.nlink} hard links; keep one copy, outside the repository: ${real}`);
   return real;
 }
 
@@ -188,8 +206,11 @@ export async function loadAccount(
     case 'keystore': {
       const file = await keyFile(role, source.path, opts.repoRoot);
       const password = opts.env[source.passwordEnv];
-      // An empty password protects nothing; treat it as missing.
-      if (password === undefined || password === '') return fail('KEY_PASSWORD_MISSING', `${role} keystore needs its password in env ${source.passwordEnv}`);
+      // An empty password protects nothing; treat it as missing. The variable's name is not repeated: a password typed
+      // into passwordEnv by mistake would be printed with it.
+      if (password === undefined || password === '') {
+        return fail('KEY_PASSWORD_MISSING', `${role} keystore needs a password: set the env variable named in keys.${role}.passwordEnv`);
+      }
       const text = await readKeyText(role, file);
       let json: unknown;
       try {
