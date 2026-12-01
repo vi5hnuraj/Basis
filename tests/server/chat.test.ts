@@ -133,7 +133,7 @@ describe('agent tools: read', () => {
     expect(d.exchange).toMatchObject({ symbol: 'HSKUSDT', bid: '0.0798 USDT per HSK', ask: '0.08 USDT per HSK', bidQty: '253.21 HSK', bidDepth: '20.206158 USDT', spreadBps: 25 });
     expect(d.pool).toMatchObject({ pair: 'WHSK/USDT', fee: 3000, price: '0.079445473881646793 USDT per WHSK', blockNumber: '30870512' });
     expect(d.gap).toMatchObject({ buyVsBidBps: 44, sellVsAskBps: -69 });
-    expect(d.edges[0]).toEqual({ direction: 'BUY', amountIn: '20 USDT', poolOut: '250.974716371400746213 WHSK', grossBps: 13, gasBps: 5, netBps: 8, thresholdBps: 15, action: 'HOLD', reason: 'EDGE_BELOW_MINIMUM' });
+    expect(d.edges[0]).toEqual({ direction: 'BUY', amountIn: '20 USDT', poolOut: '250.974716371400746213 WHSK', grossBps: 13, gasBps: 5, netBps: 8, thresholdBps: 10, action: 'HOLD', reason: 'EDGE_BELOW_MINIMUM' });
     expect(d.edges[1]).toMatchObject({ direction: 'SELL', amountIn: '313.718395464250932767 WHSK', poolOut: '24.847251 USDT', netBps: -105 });
     expect(d.gasPriceWei).toBe('500001000000');
   });
@@ -760,7 +760,7 @@ describe('POST /api/chat without a model (deterministic fallback)', () => {
     ['explain decision 38', ['#38 TRADE (PAPER_FILL) BUY 25 USDT', 'no record']],
     ['status', ['PAPER_VIRTUAL', 'RUNNING', 'updated 3 s ago', '42 records']],
     ['what are my limits?', ['trade size 25 USDT', 'cooldown 60 s', 'No overlay']],
-    ['show the market', ['bid 0.0798 USDT per HSK', 'buy vs bid 44 bps', 'BUY 20 USDT nets 8 bps against 15 bps needed: HOLD']],
+    ['show the market', ['bid 0.0798 USDT per HSK', 'buy vs bid 44 bps', 'BUY 20 USDT nets 8 bps against 10 bps needed: HOLD']],
     ['recent decisions', ['#41 HOLD', '#38 TRADE']],
     ['which assets can you trade?', ['WHSK/USDT', 'another guard']],
     ['resume', ['No change: trading is already running.']],

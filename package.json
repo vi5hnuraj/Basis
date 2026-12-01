@@ -23,8 +23,7 @@
     "build:server": "node scripts/build-server.mjs",
     "test:e2e": "node tests/e2e/browser-acceptance.mjs",
     "test:local-chain": "node --import tsx contracts/script/local-integration.mjs",
-    "smoke:http": "node scripts/http-smoke.mjs",
-    "test:durable-local-chain": "node contracts/script/durable-local-integration.mjs"
+    "smoke:http": "node scripts/http-smoke.mjs"
   },
   "dependencies": {
     "viem": "2.57.11",

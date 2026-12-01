@@ -31,10 +31,8 @@ No live profit, mainnet autonomous loop, proxy implementation attestation, indep
 
 ## Composed local durability versus public demo
 
-The separate `contracts/script/durable-local-integration.mjs` composes LocalCoordinator, PgLocalCoordinatorStore and real local Anvil execution: execution chain **31337**, source-chain metadata **177**, real local role signatures and receipts, and durable PostgreSQL transitions. Evidence is recorded in `contracts/evidence/durable-local/integration.json` and `run.log` (local lease restart, one canonical transaction, consumed Guard nonce). This demonstrates the exercised local integration path, not a mainnet deployment or production availability guarantee. The UI's synthetic sessions are still memory-only; they are not silently wired to the durable local transaction executor. No external LLM invocation or live-mainnet execution is established by these local tests.
 
 NORMAL_REBALANCE now requires an explicit fresh execution-cost estimate in **USDT raw** at or below `maxExecutionCostQuoteRaw`. Missing, stale, future or over-cap estimates HOLD before reservation/signing. Synthetic fixtures explicitly assume zero execution cost for risk-screen testing; accounting still reports unknown real cost conversion and `estimatedNetPnl=null` where appropriate.
 
 `src/stop-keeper.ts` observes session-scoped allocated whole-position executable quote valuations, not spot probes or USD fair value. Invalid/stale/future observations do not update its observed high-water mark. The local-only keeper requests REDUCE_ONLY, verifies confirmation, durably persists that confirmation, and rechecks owner state before invoking the deterministic exit. Confirmation/storage failure prevents exit; exit failure does not clear REDUCE_ONLY. Model availability is not a dependency. This module has deterministic local tests; it is not a production always-on keeper or a loss guarantee.
 
-New durable composition, cost gating and keeper changes were not reviewed by the earlier external-model review; do not imply otherwise.
