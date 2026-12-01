@@ -2,7 +2,7 @@ import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createPublicClient, http } from 'viem';
-import { HSK } from '../../packages/chain/src/pool.js';
+import { HSK, readPool } from '../../packages/chain/src/pool.js';
 import { fetchBookTicker, spreadBps } from '../../packages/exchange/src/index.js';
 import {
   LIVE_EXPLORER,
@@ -72,7 +72,8 @@ export function defaultObserver(): ObserverDeps {
       const askWad = BigInt(ex.askWad);
       const quote = s.chain.quotes[0];
       if (!quote) throw Error('CHAIN_UNAVAILABLE: no quote');
-      const block = await client.getBlock({ blockNumber: BigInt(s.chain.block) });
+      const blockNumber = BigInt(s.chain.block);
+      const [block, poolState] = await Promise.all([client.getBlock({ blockNumber }), readPool(client, blockNumber)]);
       return {
         exchange: {
           venue: 'HASHKEY_GLOBAL',
@@ -91,7 +92,7 @@ export function defaultObserver(): ObserverDeps {
           address: HSK.pool,
           fee: HSK.poolFee,
           priceWad: s.chain.poolPriceWad,
-          sqrtPriceX96: '0',
+          sqrtPriceX96: poolState.sqrtPriceX96.toString(),
           tick: s.chain.tick,
           liquidity: s.chain.liquidity,
           blockNumber: s.chain.block,
@@ -193,20 +194,22 @@ function observedState(s: ObserverSample, updatedAtMs: number): LiveState {
   return state;
 }
 
+const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
+const num = (v: unknown) => typeof v === 'number' && Number.isFinite(v);
+const str = (v: unknown) => typeof v === 'string';
+
+/** Checks the nested shapes the routes and the console rely on, so a plausible but broken file counts as malformed. */
 function isLiveState(v: unknown): v is LiveState {
-  if (!v || typeof v !== 'object') return false;
-  const s = v as Record<string, unknown>;
-  const agent = s.agent as Record<string, unknown> | undefined;
-  return (
-    s.schema === 'basis-live-state/1' &&
-    typeof s.mode === 'string' &&
-    typeof s.updatedAtMs === 'number' &&
-    !!agent &&
-    typeof agent === 'object' &&
-    typeof agent.loopIntervalMs === 'number' &&
-    !!s.market &&
-    Array.isArray(s.recentDecisions)
-  );
+  if (!isObj(v)) return false;
+  const { agent, market, evidence, counters } = v;
+  if (v.schema !== 'basis-live-state/1' || !str(v.mode) || !num(v.updatedAtMs)) return false;
+  if (!isObj(agent) || !str(agent.state) || !num(agent.loopIntervalMs) || !num(agent.heartbeatAtMs)) return false;
+  if (!isObj(market) || !(market.exchange === null || isObj(market.exchange)) || !(market.pool === null || isObj(market.pool))) return false;
+  if (!(market.gap === null || isObj(market.gap))) return false;
+  if (!isObj(evidence) || !num(evidence.records) || !str(evidence.head)) return false;
+  if (!isObj(counters) || !['ticks', 'holds', 'trades', 'refusals', 'reverts', 'anchors'].every((k) => num(counters[k]))) return false;
+  if (!Array.isArray(v.edges) || !Array.isArray(v.recentDecisions)) return false;
+  return v.recentDecisions.every((d) => isObj(d) && num(d.seq) && num(d.atMs) && str(d.kind));
 }
 
 /** Temp file in the same directory, then rename: a reader never sees half a file. */
@@ -259,7 +262,11 @@ export function createLiveSource(opts: { dir: string; observer?: ObserverDeps | 
     }
   };
 
-  const isFresh = (s: LiveState) => now() - s.updatedAtMs <= Math.max(3 * s.agent.loopIntervalMs, 30_000);
+  // A timestamp more than 5 s in the future is not trusted as fresh.
+  const isFresh = (s: LiveState) => {
+    const age = now() - s.updatedAtMs;
+    return age >= -5_000 && age <= Math.max(3 * s.agent.loopIntervalMs, 30_000);
+  };
 
   const sampleNow = (): Promise<void> => {
     if (!observer) return Promise.resolve();
@@ -314,7 +321,12 @@ export function createLiveSource(opts: { dir: string; observer?: ObserverDeps | 
         const fresh = isFresh(file.state);
         agentFresh = fresh;
         if (fresh) return envelope(file.state, 'fresh', file.state.updatedAtMs, 'rpc');
-        if (!observer) return envelope(file.state, 'stale', file.state.updatedAtMs, 'rpc');
+        if (!observer) {
+          // The agent is not running as far as we can tell; never let its last word say RUNNING.
+          const ageS = Math.round((now() - file.state.updatedAtMs) / 1000);
+          const dead: LiveState = { ...file.state, agent: { ...file.state.agent, state: 'OFFLINE', lastError: `STATE_STALE: last update ${ageS} s ago` } };
+          return envelope(dead, 'stale', file.state.updatedAtMs, 'rpc');
+        }
       } else {
         agentFresh = false;
       }
