@@ -89,6 +89,21 @@ describe('toLiveDecision mapping', () => {
   });
 });
 
+describe('toLiveDecision paper flag', () => {
+  it('uses the event own boolean, else the mode rule', () => {
+    expect(toLiveDecision(event('ANCHOR', { paper: false }), h(9), true)?.paper).toBe(false);
+    expect(toLiveDecision(event('ANCHOR', { paper: true }), h(9), false)?.paper).toBe(true);
+    expect(toLiveDecision(event('ANCHOR'), h(9), true)?.paper).toBe(true);
+    expect(toLiveDecision(event('ANCHOR', { paper: 'no' }), h(9), false)?.paper).toBe(false);
+    expect(toLiveDecision(event('PAPER_FILL', { ...fillData, paper: true }), h(9), false)?.paper).toBe(true);
+  });
+  it('TX_MINED and TX_REVERTED are never paper', () => {
+    expect(toLiveDecision(event('TX_MINED', fillData), h(9), true)?.paper).toBe(false);
+    expect(toLiveDecision(event('TX_MINED', { ...fillData, paper: true }), h(9), true)?.paper).toBe(false);
+    expect(toLiveDecision(event('TX_REVERTED', fillData), h(9), true)?.paper).toBe(false);
+  });
+});
+
 describe('gapOf', () => {
   it('matches the sample fixture and truncates toward zero', () => {
     const ex = sample.market.exchange!;
