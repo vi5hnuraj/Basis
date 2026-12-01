@@ -57,7 +57,7 @@ try{
   const useTextCommands=async()=>{await openEditor();await textMode.click();await expect(textMode).toHaveAttribute('aria-pressed','true');await expect(commands).toBeVisible();};
   try{
    await check(width,'judge-readonly',async()=>{
-    await page.goto(origin);await expect(page).toHaveTitle('BASIS · Sandbox console');await expect(page.getByRole('heading',{name:'BASIS sandbox',exact:true,level:1})).toBeVisible();
+    await page.goto(`${origin}/#/sandbox`);await expect(page).toHaveTitle('BASIS · Sandbox console');await expect(page.getByRole('heading',{name:'BASIS sandbox',exact:true,level:1})).toBeVisible();
     await expect(banner.getByText('READ-ONLY EXAMPLE',{exact:true})).toBeVisible();await expect(banner.getByText('SIMULATION',{exact:true})).toBeVisible();await expect(banner.getByText('PRIVATE SANDBOX',{exact:true})).toHaveCount(0);
     await expect(page.getByText('You’re viewing a read-only example.',{exact:false})).toBeVisible();await expect(page.getByText('Synthetic data. No real funds, wallet or mainnet trades.',{exact:false})).toBeVisible();
     await expect(page.getByRole('button',{name:'Open synthetic sandbox',exact:true})).toBeVisible();await expect(page.getByRole('contentinfo')).toContainText('BASIS sandbox · Target chain HSK 177 · Simulation only');

@@ -1,0 +1,9 @@
+{
+  "mode": "PAPER_VIRTUAL",
+  "dataDir": "data/live/paper-virtual",
+  "keys": {
+    "strategy": { "kind": "ephemeral" },
+    "risk": { "kind": "ephemeral" },
+    "relayer": { "kind": "ephemeral" }
+  }
+}
