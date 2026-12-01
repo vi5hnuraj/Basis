@@ -92,6 +92,8 @@ export async function modelReview(
           ],
           stream: false,
           response_format: { type: 'json_object' },
+          // top level for the OpenAI-compatible route, `options` for Ollama's native field
+          temperature: 0,
           options: { temperature: 0 },
         }),
       });

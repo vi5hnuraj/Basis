@@ -49,7 +49,7 @@ describe('modelReview happy paths', () => {
     expect(seen!.url).toBe(opts.endpoint);
     expect(seen!.init.method).toBe('POST');
     const body = JSON.parse(seen!.init.body as string);
-    expect(body).toMatchObject({ model: 'qwen2.5', stream: false, response_format: { type: 'json_object' }, options: { temperature: 0 } });
+    expect(body).toMatchObject({ model: 'qwen2.5', stream: false, temperature: 0, response_format: { type: 'json_object' }, options: { temperature: 0 } });
     expect(body.messages[0].role).toBe('system');
     for (const w of ['CONFIRM', 'SHRINK', 'SKIP', 'EDGE_CLEAR', 'DATA_DOUBT']) expect(body.messages[0].content).toContain(w);
     expect(JSON.parse(body.messages[1].content)).toEqual(input);

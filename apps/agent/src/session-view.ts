@@ -74,10 +74,12 @@ export async function readSessionView(a: {
     if (!v) throw Error('VIRTUAL_SESSION_MISSING');
     if (a.indicativeRiskValueQuoteRaw < 0n) throw Error('SNAPSHOT_VALUE_INVALID');
     const p = cfg.paperVirtual.policy;
+    // Like the guard's status(): an ACTIVE session past validUntil reads as EXPIRED.
+    const status: VirtualSession['status'] = v.status === 'ACTIVE' && a.nowSec > v.validUntil ? 'EXPIRED' : v.status;
     const policy: SessionPolicy = {
       version: String(v.policyVersion),
       mode: 'BOUNDED_EXECUTION',
-      status: v.status,
+      status,
       maxBuyPerTradeQuoteRaw: p.maxBuyPerTradeQuoteRaw,
       maxSessionGrossBuyQuoteRaw: p.maxSessionGrossBuyQuoteRaw,
       maxUtcDayGrossBuyQuoteRaw: p.maxUtcDayGrossBuyQuoteRaw,
@@ -197,12 +199,14 @@ export function applyVirtualFill(v: VirtualSession, f: VirtualFill, policy: Agen
     if (f.direction !== 'SELL' || !exitMode) throw Error('VIRTUAL_EXIT_NOT_ALLOWED');
     if (f.atSec > v.exitValidUntil) throw Error('VIRTUAL_EXIT_WINDOW');
     if (f.amountInRaw > BigInt(policy.exitMaxPerTradeRiskRaw)) throw Error('VIRTUAL_EXIT_CAP');
-    if (f.atSec - v.lastExitAt < policy.exitMinIntervalSec) throw Error('VIRTUAL_EXIT_INTERVAL');
+    if (v.lastExitAt !== 0 && f.atSec - v.lastExitAt < policy.exitMinIntervalSec) throw Error('VIRTUAL_EXIT_INTERVAL');
     if (f.amountInRaw > risk) throw Error('VIRTUAL_INSUFFICIENT_BALANCE');
     return { ...next, riskRaw: (risk - f.amountInRaw).toString(), quoteRaw: (quote + f.amountOutRaw).toString(), lastExitAt: f.atSec };
   }
 
   if (v.status !== 'ACTIVE' || exitMode || f.atSec < v.validAfter) throw Error('VIRTUAL_NOT_ACTIVE');
+  // The guard reverts BudgetExceeded inside the interval since the last non-exit trade, BUY or SELL.
+  if (v.lastTradeAt !== 0 && f.atSec < v.lastTradeAt + policy.minTradeIntervalSec) throw Error('VIRTUAL_COOLDOWN');
   if (f.direction === 'BUY') {
     if (f.amountInRaw > BigInt(policy.maxBuyPerTradeQuoteRaw)) throw Error('VIRTUAL_TRADE_CAP');
     if (sessionGross + f.amountInRaw > BigInt(policy.maxSessionGrossBuyQuoteRaw)) throw Error('VIRTUAL_SESSION_CAP');
