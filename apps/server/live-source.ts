@@ -354,14 +354,24 @@ export function createLiveSource(opts: { dir: string; observer?: ObserverDeps | 
     evidenceText: () => readText(path.join(opts.dir, 'evidence.jsonl')).catch(() => null),
 
     async overlay(): Promise<Overlay | null> {
-      const text = await readText(path.join(opts.dir, 'overlay.json')).catch(() => null);
-      if (text === null) return null;
+      // Missing is null; anything unreadable must surface, or a caller would overwrite the file and lift the agent's hold.
+      let text: string | null;
       try {
-        const v: unknown = JSON.parse(text);
-        return v && typeof v === 'object' && typeof (v as Overlay).policyVersion === 'string' ? (v as Overlay) : null;
-      } catch {
-        return null;
+        text = await readText(path.join(opts.dir, 'overlay.json'));
+      } catch (e) {
+        throw Error(`OVERLAY_INVALID: unreadable (${(e as NodeJS.ErrnoException).code ?? 'io error'})`);
       }
+      if (text === null) return null;
+      let v: unknown;
+      try {
+        v = JSON.parse(text);
+      } catch {
+        throw Error('OVERLAY_INVALID: not valid JSON');
+      }
+      if (!v || typeof v !== 'object' || Array.isArray(v) || typeof (v as Overlay).policyVersion !== 'string' || typeof (v as Overlay).updatedAtMs !== 'number') {
+        throw Error('OVERLAY_INVALID: wrong shape');
+      }
+      return v as Overlay;
     },
 
     async writeOverlay(next: Overlay): Promise<void> {
