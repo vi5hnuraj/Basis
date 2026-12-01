@@ -9,13 +9,15 @@ import { buildGapEvidence, type GapEvidence, type JsonValue } from '../../../pac
 import type { EvidenceLog } from '../../../packages/evidence/src/log.js';
 import type { FeedResult, FeedSample } from '../../../packages/exchange/src/feed.js';
 import { assessGap } from '../../../packages/risk/src/gap.js';
-import { UINT256_MAX, parseUnitsStrict } from '../../../packages/shared/src/index.js';
+import { UINT256_MAX, parseUnitsStrict, type SessionPolicy } from '../../../packages/shared/src/index.js';
+import type { EffectiveLimits, Overlay } from '../../../packages/shared/src/live.js';
+import { applyOverlay } from '../../../packages/shared/src/overlay.js';
 import type { TradeIntent } from '../../../packages/shared/src/trade-intent.js';
 import { GUARD_EXECUTE_GAS_ESTIMATE } from '../../../packages/strategy/src/edge.js';
 import { buildGapCandidate, type GapCandidate, type GapPolicy } from '../../../packages/strategy/src/gap.js';
 import { assessRisk, buildCandidate, type Candidate, type Quote } from '../../../packages/strategy/src/index.js';
 import { AGENT_MODES, type AgentConfig, type AgentMode } from './config.js';
-import { exitStrategyPolicy, readSessionView, type SessionView } from './session-view.js';
+import { baseLimits, exitStrategyPolicy, readSessionView, type SessionView } from './session-view.js';
 import type { VirtualSession } from './state.js';
 
 /**
@@ -82,7 +84,17 @@ export interface RiskDeps {
   feed: { next(): Promise<FeedResult> };
   /** PAPER_VIRTUAL only: the strategy's virtual session, read-only. */
   readVirtual: () => Promise<VirtualSession | null>;
-  files: { killed(): Promise<boolean>; demoAuthorized(): Promise<boolean> };
+  files: {
+    killed(): Promise<boolean>;
+    demoAuthorized(): Promise<boolean>;
+    /** overlay.json, read-only: null when there is none; throws when it cannot be read or parsed. Absent: no overlay. */
+    readOverlay?(): Promise<Overlay | null>;
+  };
+  /**
+   * One signed demo per DEMO_TRADE file: the file's mtime now (null when there is none), and the mtime at the last
+   * signed demo (kept in risk.json). Absent: the strategy consuming the file is the only one-shot.
+   */
+  demo?: { fileMtimeMs(): Promise<number | null>; lastSignedMtimeMs(): Promise<number | null>; markSigned(mtimeMs: number): Promise<void> };
   nowMs: () => number;
   journal: EvidenceLog;
 }
@@ -142,6 +154,8 @@ interface Reads {
   pool: PoolState;
   gasPriceWei: bigint;
   quote: Quote;
+  /** The minimum net edge the decision used (the overlay's, once read), so the record recomputes to the decision. */
+  minNetEdgeBps: number;
 }
 
 /** What the request got through so far: the response and the journal say as much as is known. */
@@ -151,7 +165,9 @@ interface Trail {
   reads: Reads | null;
 }
 
-type Decision = { action: 'REFUSE'; reason: string; detail?: string } | { action: 'SIGN'; reasonCode: string; floor: bigint };
+type Decision =
+  | { action: 'REFUSE'; reason: string; detail?: string }
+  | { action: 'SIGN'; reasonCode: string; floor: bigint; demoMtimeMs?: number };
 
 const refuse = (reason: string, detail?: string): Decision => (detail === undefined ? { action: 'REFUSE', reason } : { action: 'REFUSE', reason, detail });
 
@@ -164,25 +180,60 @@ function withRequestedFloor(req: SignRequest, riskFloor: bigint, reasonCode: str
   return { action: 'SIGN', reasonCode, floor };
 }
 
+/** The owner's overlay over the base limits, read-only. An overlay that cannot be read or applied refuses GAP and DEMO. */
+async function ownerLimits(deps: RiskDeps, view: SessionView): Promise<{ limits: EffectiveLimits } | { refusal: Decision }> {
+  try {
+    const overlay = deps.files.readOverlay === undefined ? null : await deps.files.readOverlay();
+    return { limits: applyOverlay(baseLimits(deps.cfg, view), overlay, view.policy.version) };
+  } catch (err) {
+    return { refusal: refuse('OVERLAY_INVALID', oneLine(err)) };
+  }
+}
+
+/** The overlay binds the checker too (defence in depth), for GAP and DEMO; an exit is never held back by it. */
+function overlayGate(req: SignRequest, eff: EffectiveLimits): Decision | null {
+  if (eff.paused) return refuse('PAUSED_BY_OWNER');
+  if (req.direction === 'BUY' && !eff.buysEnabled) return refuse('BUYS_DISABLED');
+  if (req.direction === 'BUY' && BigInt(req.amountInRaw) > BigInt(eff.tradeSizeQuoteRaw)) {
+    return refuse('OVERLAY_SIZE_EXCEEDED', `above the overlay trade size ${eff.tradeSizeQuoteRaw}`);
+  }
+  return null;
+}
+
+/** The session policy with the overlay's cooldown and inventory cap: each can only be stricter. */
+function withOwnerLimits(p: SessionPolicy, eff: EffectiveLimits): SessionPolicy {
+  const cap = BigInt(eff.inventoryCapRaw) < BigInt(p.maxRiskInventoryRaw) ? eff.inventoryCapRaw : p.maxRiskInventoryRaw;
+  return { ...p, minTradeIntervalSec: Math.max(p.minTradeIntervalSec, eff.cooldownSec), maxRiskInventoryRaw: cap };
+}
+
 /**
- * The gap policy the legality re-check runs with. A SELL is sized in WHSK at the exchange mid, and the strategy measured
- * it at its own mid, which can sit up to maxExchangeDivergenceBps from this process's (a larger move is refused as
- * EXCHANGE_MOVED). The SELL size allowance gets that much slack so a tick between the two fetches is not a refusal.
- * BUY sizes are in USDT and need none. The guard's own caps (maxSellPerTradeRiskRaw) are untouched.
+ * The gap policy the legality re-check runs with: the overlay's minimum edge, buys switch and trade size. A SELL is
+ * sized in WHSK at the exchange mid, and the strategy measured it at its own mid, which can sit up to
+ * maxExchangeDivergenceBps from this process's (a larger move is refused as EXCHANGE_MOVED), so the SELL size allowance
+ * gets that much slack and a tick between the two fetches is not a refusal. BUY sizes are in USDT and need none. The
+ * guard's own caps (maxSellPerTradeRiskRaw) are untouched.
  */
-function legalityGap(cfg: AgentConfig, direction: 'BUY' | 'SELL'): GapPolicy {
-  if (direction === 'BUY') return cfg.gap;
-  const target = BigInt(cfg.gap.targetTradeQuoteRaw);
-  return { ...cfg.gap, targetTradeQuoteRaw: ceilDiv(target * (BPS + BigInt(cfg.risk.maxExchangeDivergenceBps)), BPS).toString() };
+function decisionGap(cfg: AgentConfig, eff: EffectiveLimits, direction: 'BUY' | 'SELL'): GapPolicy {
+  const size = BigInt(eff.tradeSizeQuoteRaw);
+  const target = direction === 'BUY' ? size : ceilDiv(size * (BPS + BigInt(cfg.risk.maxExchangeDivergenceBps)), BPS);
+  return { ...cfg.gap, minNetEdgeBps: eff.minNetEdgeBps, riskEnabled: eff.buysEnabled, targetTradeQuoteRaw: target.toString() };
 }
 
 async function checkGap(req: SignRequest, r: Reads, deps: RiskDeps): Promise<Decision> {
   const { cfg } = deps;
   const amountIn = BigInt(req.amountInRaw);
 
-  // Depth first: the edge is measured against the top of the book, so the trade has to fit in it.
+  const owner = await ownerLimits(deps, r.view);
+  if ('refusal' in owner) return owner.refusal;
+  const eff = owner.limits;
+  r.minNetEdgeBps = eff.minNetEdgeBps;
+  const gate = overlayGate(req, eff);
+  if (gate !== null) return gate;
+
+  // Depth: the edge is measured against the top of the book, so the trade has to fit in it (times depthCapBps).
+  const capBps = BigInt(cfg.sizing.depthCapBps);
   if (req.direction === 'BUY') {
-    const cap = (r.sample.bidDepthQuoteRaw * BigInt(cfg.sizing.depthCapBps)) / BPS;
+    const cap = (r.sample.bidDepthQuoteRaw * capBps) / BPS;
     if (amountIn > cap) return refuse('DEPTH_EXCEEDED', `BUY ${amountIn} above ${cap} (bid depth x depthCapBps)`);
   } else {
     let askWhsk: bigint;
@@ -191,8 +242,14 @@ async function checkGap(req: SignRequest, r: Reads, deps: RiskDeps): Promise<Dec
     } catch {
       return refuse('DEPTH_UNKNOWN', `ask quantity ${r.sample.askQty} does not parse`);
     }
-    if (amountIn > askWhsk) return refuse('DEPTH_EXCEEDED', `SELL ${amountIn} above the ask quantity ${askWhsk}`);
+    const cap = (askWhsk * capBps) / BPS;
+    if (amountIn > cap) return refuse('DEPTH_EXCEEDED', `SELL ${amountIn} above ${cap} (ask quantity x depthCapBps)`);
   }
+
+  // The request's own size (assessGap checks only the size it derives itself): a BUY by its amount, a SELL by what the pool pays.
+  const minTrade = BigInt(cfg.gap.minTradeQuoteRaw);
+  const tradeQuote = req.direction === 'BUY' ? amountIn : await r.quote('SELL', amountIn);
+  if (tradeQuote < minTrade) return refuse('TOO_SMALL', `${tradeQuote} below minTradeQuoteRaw ${minTrade}`);
 
   const { snapshot, policy } = r.view;
   const candidate: GapCandidate = {
@@ -212,8 +269,8 @@ async function checkGap(req: SignRequest, r: Reads, deps: RiskDeps): Promise<Dec
       candidate,
       candidateExchange: { bidWad: BigInt(req.exchange.bidWad), askWad: BigInt(req.exchange.askWad) },
       snapshot,
-      policy,
-      gap: legalityGap(cfg, req.direction),
+      policy: withOwnerLimits(policy, eff),
+      gap: decisionGap(cfg, eff, req.direction),
       riskParams: {
         maxExchangeDivergenceBps: cfg.risk.maxExchangeDivergenceBps,
         crossCheckBandBps: cfg.risk.crossCheckBandBps,
@@ -258,6 +315,7 @@ async function checkExit(req: SignRequest, r: Reads): Promise<Decision> {
 }
 
 async function checkDemo(req: SignRequest, r: Reads, deps: RiskDeps): Promise<Decision> {
+  const { cfg } = deps;
   if (req.direction !== 'BUY') return refuse('DEMO_BUY_ONLY');
   const amountIn = BigInt(req.amountInRaw);
   if (amountIn > DEMO_MAX_QUOTE_RAW) return refuse('DEMO_TOO_LARGE', `at most ${DEMO_MAX_QUOTE_RAW}`);
@@ -268,8 +326,30 @@ async function checkDemo(req: SignRequest, r: Reads, deps: RiskDeps): Promise<De
     authorized = false;
   }
   if (!authorized) return refuse('DEMO_NOT_AUTHORIZED');
+  // One signed demo per DEMO_TRADE file: the strategy consumes the file, and this process also remembers its mtime.
+  let fileMtimeMs: number | null = null;
+  if (deps.demo !== undefined) {
+    try {
+      fileMtimeMs = await deps.demo.fileMtimeMs();
+      if (fileMtimeMs === null) return refuse('DEMO_NOT_AUTHORIZED');
+      if ((await deps.demo.lastSignedMtimeMs()) === fileMtimeMs) return refuse('DEMO_ALREADY_SIGNED');
+    } catch (err) {
+      return refuse('DEMO_STATE_UNREADABLE', oneLine(err));
+    }
+  }
 
-  // A demo never replaces an organic trade: the gap check on this process's own data must find no edge, and only that.
+  const owner = await ownerLimits(deps, r.view);
+  if ('refusal' in owner) return owner.refusal;
+  const eff = owner.limits;
+  r.minNetEdgeBps = eff.minNetEdgeBps;
+  const gate = overlayGate(req, eff);
+  if (gate !== null) return gate;
+  const policy = withOwnerLimits(r.view.policy, eff);
+
+  // A demo never replaces an organic trade: the gap check on this process's own data, sized and thresholded like the
+  // strategy's tick (overlay size and minimum, capped by the bid depth), must find no edge, and only that.
+  const depthCap = (r.sample.bidDepthQuoteRaw * BigInt(cfg.sizing.depthCapBps)) / BPS;
+  const effSize = BigInt(eff.tradeSizeQuoteRaw);
   const organic = await buildGapCandidate(
     {
       snapshot: r.view.snapshot,
@@ -277,9 +357,9 @@ async function checkDemo(req: SignRequest, r: Reads, deps: RiskDeps): Promise<De
       exchange: { bidWad: r.sample.bidWad, askWad: r.sample.askWad, fetchedAtMs: r.sample.fetchedAtMs },
       gasPriceWei: r.gasPriceWei,
       gasUnits: GUARD_EXECUTE_GAS_ESTIMATE,
-      gap: deps.cfg.gap,
+      gap: { ...cfg.gap, minNetEdgeBps: eff.minNetEdgeBps, riskEnabled: eff.buysEnabled, targetTradeQuoteRaw: (effSize < depthCap ? effSize : depthCap).toString() },
     },
-    r.view.policy,
+    policy,
     r.quote,
   );
   if (organic.action === 'TRADE') return refuse('DEMO_ORGANIC_TRADE_AVAILABLE');
@@ -287,27 +367,27 @@ async function checkDemo(req: SignRequest, r: Reads, deps: RiskDeps): Promise<De
 
   // The demo's own size inside the session's budgets: what the guard checks for any BUY.
   const s = r.view.snapshot;
-  const p = r.view.policy;
   const left = (cap: string, used: string) => {
     const d = BigInt(cap) - BigInt(used);
     return d > 0n ? d : 0n;
   };
   if (
     amountIn > BigInt(s.quoteBalanceRaw) ||
-    amountIn > BigInt(p.maxBuyPerTradeQuoteRaw) ||
-    amountIn > left(p.maxSessionGrossBuyQuoteRaw, s.sessionGrossBuyRaw) ||
-    amountIn > left(p.maxUtcDayGrossBuyQuoteRaw, s.dayGrossBuyRaw)
+    amountIn > BigInt(policy.maxBuyPerTradeQuoteRaw) ||
+    amountIn > left(policy.maxSessionGrossBuyQuoteRaw, s.sessionGrossBuyRaw) ||
+    amountIn > left(policy.maxUtcDayGrossBuyQuoteRaw, s.dayGrossBuyRaw)
   ) {
     return refuse('DEMO_EXCEEDS_LIMITS');
   }
   const poolOut = await r.quote('BUY', amountIn);
   if (poolOut !== BigInt(req.referenceAmountOutRaw)) return refuse('REFERENCE_QUOTE_MISMATCH');
-  if (poolOut > left(p.maxRiskInventoryRaw, s.riskBalanceRaw)) return refuse('DEMO_EXCEEDS_LIMITS');
+  if (poolOut > left(policy.maxRiskInventoryRaw, s.riskBalanceRaw)) return refuse('DEMO_EXCEEDS_LIMITS');
   // No edge to protect: the floor is the guard's own lower bound.
-  return withRequestedFloor(req, (poolOut * (BPS - BigInt(p.maxQuoteSlippageBps))) / BPS, 'DEMO_TRADE');
+  const d = withRequestedFloor(req, (poolOut * (BPS - BigInt(policy.maxQuoteSlippageBps))) / BPS, 'DEMO_TRADE');
+  return d.action === 'SIGN' && fileMtimeMs !== null ? { ...d, demoMtimeMs: fileMtimeMs } : d;
 }
 
-/** Steps 1 to 5 of the contract. Returns at the first failure; `trail` records how far the request got. */
+/** Steps 1 to 5 of the contract, then the reorg re-check. Returns at the first failure; `trail` records how far it got. */
 async function decide(raw: unknown, deps: RiskDeps, trail: Trail): Promise<Decision> {
   const { cfg } = deps;
 
@@ -377,22 +457,40 @@ async function decide(raw: unknown, deps: RiskDeps, trail: Trail): Promise<Decis
   if (!feedR.value.ok) return refuse(feedR.value.reason, feedR.value.detail);
   if (poolR.status === 'rejected') return refuse(codeOf(poolR.reason, 'POOL_UNAVAILABLE'), oneLine(poolR.reason));
   if (gasR.status === 'rejected') return refuse('GAS_UNAVAILABLE', oneLine(gasR.reason));
-  const reads: Reads = { block, view, sample: feedR.value.sample, pool: poolR.value, gasPriceWei: gasR.value.gasPriceWei, quote: pinnedQuote(deps.client, n) };
+  const reads: Reads = {
+    block,
+    view,
+    sample: feedR.value.sample,
+    pool: poolR.value,
+    gasPriceWei: gasR.value.gasPriceWei,
+    quote: pinnedQuote(deps.client, n),
+    minNetEdgeBps: cfg.gap.minNetEdgeBps,
+  };
   trail.reads = reads;
 
   // 5. The kind's own rule. A throw here is a failed read (quote, policy range), not a crash.
+  let d: Decision;
   try {
-    switch (req.kind) {
-      case 'GAP':
-        return await checkGap(req, reads, deps);
-      case 'EXIT':
-        return await checkExit(req, reads);
-      case 'DEMO':
-        return await checkDemo(req, reads, deps);
-    }
+    d = req.kind === 'GAP' ? await checkGap(req, reads, deps) : req.kind === 'EXIT' ? await checkExit(req, reads) : await checkDemo(req, reads, deps);
   } catch (err) {
-    return refuse(codeOf(err, 'QUOTE_UNAVAILABLE'), oneLine(err));
+    d = refuse(codeOf(err, 'QUOTE_UNAVAILABLE'), oneLine(err));
   }
+
+  // 6. Block N must still be the block every read above came from: a reorg in between would mix two blocks, and the
+  // reads would then be evidence of nothing, so no record is built.
+  let again: Hex | null;
+  try {
+    const b = await deps.client.getBlock({ blockNumber: n });
+    again = b.hash ? (b.hash.toLowerCase() as Hex) : null;
+  } catch (err) {
+    trail.reads = null;
+    return refuse('BLOCK_UNKNOWN', `block ${n} could not be read again: ${oneLine(err)}`);
+  }
+  if (again !== block.hash) {
+    trail.reads = null;
+    return refuse('BLOCK_HASH_MISMATCH', `block ${n} changed while it was being read`);
+  }
+  return d;
 }
 
 // ---- evidence, intent, journal ----
@@ -422,7 +520,7 @@ function evidenceFor(deps: RiskDeps, req: SignRequest, r: Reads, action: 'SIGN' 
       },
       quote: { direction: req.direction, amountInRaw: BigInt(req.amountInRaw), poolOutRaw, quoter: HSK.quoter },
       params: {
-        minNetEdgeBps: cfg.gap.minNetEdgeBps,
+        minNetEdgeBps: r.minNetEdgeBps,
         safetyBufferBps: cfg.gap.safetyBufferBps,
         maxQuoteSlippageBps: r.view.policy.maxQuoteSlippageBps,
         gasUnits: GUARD_EXECUTE_GAS_ESTIMATE,
@@ -508,7 +606,7 @@ async function refused(deps: RiskDeps, trail: Trail, reason: string, detail?: st
   return { response: { ok: false, reason, evidence, evidenceHash }, intentDigest: null };
 }
 
-async function signed(deps: RiskDeps, trail: Trail, req: SignRequest, r: Reads, reasonCode: string, floor: bigint): Promise<Outcome> {
+async function signed(deps: RiskDeps, trail: Trail, req: SignRequest, r: Reads, reasonCode: string, floor: bigint, demoMtimeMs: number | undefined): Promise<Outcome> {
   // The memoised quote at N: the same number the kind's check compared with the reference.
   const poolOut = await r.quote(req.direction, BigInt(req.amountInRaw));
   const { evidence, hash } = evidenceFor(deps, req, r, 'SIGN', reasonCode, poolOut);
@@ -519,7 +617,15 @@ async function signed(deps: RiskDeps, trail: Trail, req: SignRequest, r: Reads, 
     digest = intentDigest(r.view.guard, intent);
     riskSignature = await signIntent(deps.account, r.view.guard, intent);
   } catch (err) {
-    return refused(deps, trail, codeOf(err, 'INTENT_INVALID'), oneLine(err));
+    return refused(deps, trail, 'INTENT_INVALID', oneLine(err));
+  }
+  // A demo is spent before its signature can leave: a failure here means no demo, never a second one.
+  if (demoMtimeMs !== undefined && deps.demo !== undefined) {
+    try {
+      await deps.demo.markSigned(demoMtimeMs);
+    } catch (err) {
+      return refused(deps, trail, 'RISK_STATE_FAILED', oneLine(err));
+    }
   }
   // The signature leaves this process only once the journal holds it.
   try {
@@ -547,7 +653,7 @@ async function signOutcome(raw: unknown, deps: RiskDeps): Promise<Outcome> {
     const d = await decide(raw, deps, trail);
     if (d.action === 'REFUSE') return await refused(deps, trail, d.reason, d.detail);
     if (trail.request === null || trail.reads === null) return await refused(deps, trail, 'RISK_INTERNAL_ERROR');
-    return await signed(deps, trail, trail.request, trail.reads, d.reasonCode, d.floor);
+    return await signed(deps, trail, trail.request, trail.reads, d.reasonCode, d.floor, d.demoMtimeMs);
   } catch (err) {
     await journalEvent(deps, 'ERROR', trail, { reason: 'RISK_INTERNAL_ERROR', detail: oneLine(err) }).catch(() => undefined);
     return { response: { ok: false, reason: 'RISK_INTERNAL_ERROR', evidence: null, evidenceHash: null }, intentDigest: null };

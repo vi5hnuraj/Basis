@@ -121,6 +121,12 @@ export class FakeChain {
   quoteFails = false;
   /** Receipt lookups fail like a dead RPC instead of answering "not found". */
   receiptLookupFails = false;
+  /** Every nonce read fails. */
+  nonceFails = false;
+  /** A block whose hash is not the default one (a reorg). */
+  readonly blockHashes = new Map<bigint, Hex>();
+  /** Runs before every block read, with the block number asked for. */
+  onBlockRead: ((n: bigint) => void) | null = null;
   guard: Record<string, unknown> | null = null;
   latestNonce = 0;
   pendingNonce = 0;
@@ -137,7 +143,7 @@ export class FakeChain {
   }
 
   blockAt(n: bigint) {
-    return { number: n, hash: blockHashOf(n), timestamp: blockTimeOf(n), baseFeePerGas: this.baseFeeWei };
+    return { number: n, hash: this.blockHashes.get(n) ?? blockHashOf(n), timestamp: blockTimeOf(n), baseFeePerGas: this.baseFeeWei };
   }
 
   /** Puts a broadcast transaction into the block at the head and moves the head `confirmations` blocks past it. */
@@ -155,6 +161,7 @@ export class FakeChain {
       getBlock: async (a?: { blockNumber?: bigint; blockTag?: string }) => {
         this.reads.push('getBlock');
         const n = a?.blockNumber ?? this.head;
+        this.onBlockRead?.(n);
         if (n < 0n || n > this.head) throw Error(`Block at number "${n}" could not be found.`);
         return this.blockAt(n);
       },
@@ -178,7 +185,10 @@ export class FakeChain {
         const { tokenIn, amountIn } = a.args[0];
         return { result: [this.quoteOut(tokenIn === HSK.USDT ? 'BUY' : 'SELL', amountIn), 0n, 1, 80_000n] };
       },
-      getTransactionCount: async (a: { blockTag?: string }) => (a.blockTag === 'pending' ? this.pendingNonce : this.latestNonce),
+      getTransactionCount: async (a: { blockTag?: string }) => {
+        if (this.nonceFails) throw Error('HTTP request failed.');
+        return a.blockTag === 'pending' ? this.pendingNonce : this.latestNonce;
+      },
       sendRawTransaction: async (a: { serializedTransaction: Hex }) => {
         this.broadcasts.push(a.serializedTransaction);
         this.onBroadcast?.(a.serializedTransaction);
