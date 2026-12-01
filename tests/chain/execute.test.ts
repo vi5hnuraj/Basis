@@ -4,6 +4,7 @@ import {
   ContractFunctionRevertedError,
   InvalidInputRpcError,
   RpcRequestError,
+  TransactionNotFoundError,
   TransactionReceiptNotFoundError,
   createPublicClient,
   decodeFunctionData,
@@ -81,19 +82,44 @@ const wallet = makeWalletClient(account, 'http://127.0.0.1:1');
 const plan: SendPlan = { gas: 400_000n, maxFeePerGasCapWei: 2_000n * GWEI, nonce: 5 };
 const noWrite = async () => {};
 
-function node(name: string, log: string[], o: { baseFee?: bigint | null; send?: (raw: Hex) => Promise<Hex> } = {}): PublicClient {
+interface NodeOpts {
+  baseFee?: bigint | null;
+  /** getBlock fails, like an RPC that is down. */
+  down?: boolean;
+  /** What sendRawTransaction answers; default: the right hash. */
+  send?: (raw: Hex) => Promise<unknown>;
+  /** Whether getTransaction(hash) finds it; default: TransactionNotFoundError. */
+  known?: boolean;
+}
+function node(name: string, log: string[], o: NodeOpts = {}): PublicClient {
   return {
     getBlock: async () => {
       log.push(`${name}:getBlock`);
+      if (o.down) throw new Error('fetch failed');
       return { number: 100n, baseFeePerGas: o.baseFee === undefined ? 500n * GWEI : o.baseFee };
     },
     sendRawTransaction: async ({ serializedTransaction }: { serializedTransaction: Hex }) => {
       log.push(`${name}:send`);
       return o.send ? o.send(serializedTransaction) : keccak256(serializedTransaction);
     },
+    getTransaction: async ({ hash }: { hash: Hex }) => {
+      log.push(`${name}:getTransaction:${hash}`);
+      if (o.known) return { hash };
+      throw new TransactionNotFoundError({ hash });
+    },
   } as unknown as PublicClient;
 }
 const failing = (message: string) => node('x', [], { send: async () => Promise.reject(new Error(message)) });
+const nonceTooLow = (name: string, log: string[], known: boolean) =>
+  node(name, log, {
+    known,
+    send: async () =>
+      Promise.reject(
+        new InvalidInputRpcError(
+          new RpcRequestError({ body: {}, error: { code: -32000, message: 'nonce too low: next nonce 6, tx nonce 5' }, url: 'http://node.invalid' }),
+        ),
+      ),
+  });
 
 type RpcReply = { result: unknown } | { error: { code: number; message: string; data?: Hex } };
 /** A real viem client over a stubbed fetch: exercises viem's own error wrapping without any network. */
@@ -172,20 +198,91 @@ describe('sendExecute / sendContractTx', () => {
     await expect(sendExecute({ ...args, broadcast: [node('a', [], { baseFee: null })], beforeBroadcast: noWrite })).rejects.toThrow('TX_BASE_FEE_UNAVAILABLE');
   });
 
-  it('treats "already known" and "nonce too low" as accepted (waitMined decides)', async () => {
-    const known = node('a', [], { send: async () => Promise.reject(new Error('already known')) });
-    const low = node('b', [], {
-      send: async () =>
-        Promise.reject(
-          new InvalidInputRpcError(
-            new RpcRequestError({ body: {}, error: { code: -32000, message: 'nonce too low: next nonce 6, tx nonce 5' }, url: 'http://node.invalid' }),
-          ),
-        ),
-    });
+  it('reads the base fee from the next client when the primary RPC is down, refusing only when none answers', async () => {
+    const log: string[] = [];
+    const down = node('down', log, { down: true, send: async () => Promise.reject(new Error('fetch failed')) });
+    const reduce = { wallet, guard: GUARD, reasonCode: reasonCode('STOP_DRAWDOWN'), evidenceHash: EVIDENCE, plan };
+    const hash = await sendEnterReduceOnly({ ...reduce, broadcast: [down, node('ok', log)], beforeBroadcast: async () => void log.push('before') });
+    expect(hash).toMatch(/^0x[0-9a-f]{64}$/);
+    expect(log).toEqual(['down:getBlock', 'ok:getBlock', 'before', 'down:send', 'ok:send']);
+
+    // A node answering without a base fee is skipped too.
+    await expect(sendEnterReduceOnly({ ...reduce, broadcast: [node('legacy', [], { baseFee: null }), node('ok', [])], beforeBroadcast: noWrite })).resolves.toMatch(/^0x/);
+    // An answer above the cap is a refusal, not a reason to ask the next client.
+    const asked: string[] = [];
+    await expect(
+      sendEnterReduceOnly({ ...reduce, broadcast: [node('high', asked, { baseFee: 2_000n * GWEI + 1n }), node('ok', asked)], beforeBroadcast: noWrite }),
+    ).rejects.toThrow('TX_BASE_FEE_ABOVE_CAP');
+    expect(asked).toEqual(['high:getBlock']);
+
+    const quiet: string[] = [];
+    let wrote = false;
+    await expect(
+      sendEnterReduceOnly({ ...reduce, broadcast: [node('a', quiet, { down: true }), node('b', quiet, { down: true })], beforeBroadcast: async () => void (wrote = true) }),
+    ).rejects.toThrow(/^TX_BASE_FEE_UNAVAILABLE$/);
+    expect(quiet).toEqual(['a:getBlock', 'b:getBlock']);
+    expect(wrote).toBe(false);
+  });
+
+  it('treats "already known" as accepted without asking anything else (waitMined decides)', async () => {
+    const log: string[] = [];
+    const known = node('a', log, { send: async () => Promise.reject(new Error('already known')) });
     const written: Hex[] = [];
-    const hash = await sendContractTx({ wallet, broadcast: [known, low], to: GUARD, data: '0x', plan, beforeBroadcast: async (h) => void written.push(h) });
+    const hash = await sendContractTx({ wallet, broadcast: [known], to: GUARD, data: '0x', plan, beforeBroadcast: async (h) => void written.push(h) });
     expect(hash).toBe(written[0]);
+    expect(log).toEqual(['a:getBlock', 'a:send']);
     expect(await sendContractTx({ wallet, broadcast: [failing('transaction already imported')], to: GUARD, data: '0x', plan, beforeBroadcast: noWrite })).toMatch(/^0x/);
+  });
+
+  it('on "nonce too low" asks that node for the hash: known is accepted, unknown is TX_NONCE_USED', async () => {
+    const log: string[] = [];
+    const hash = await sendContractTx({ wallet, broadcast: [nonceTooLow('low', log, true)], to: GUARD, data: '0x', plan, beforeBroadcast: noWrite });
+    expect(log).toEqual(['low:getBlock', 'low:send', `low:getTransaction:${hash}`]);
+
+    const base = { wallet, to: GUARD, data: '0x' as Hex, plan, beforeBroadcast: noWrite };
+    await expect(sendContractTx({ ...base, broadcast: [nonceTooLow('low', [], false)] })).rejects.toThrow(/^TX_NONCE_USED$/);
+    await expect(sendContractTx({ ...base, broadcast: [nonceTooLow('a', [], false), nonceTooLow('b', [], false)] })).rejects.toThrow(/^TX_NONCE_USED$/);
+    // Not every client says so: still unknown, so the generic failure (first client's reason).
+    await expect(sendContractTx({ ...base, broadcast: [nonceTooLow('a', [], false), failing('boom')] })).rejects.toThrow(/^TX_BROADCAST_FAILED: TX_NONCE_USED$/);
+    // One node that knows the hash is enough.
+    await expect(sendContractTx({ ...base, broadcast: [nonceTooLow('a', [], false), nonceTooLow('b', [], true)] })).resolves.toMatch(/^0x[0-9a-f]{64}$/);
+  });
+
+  it('does not read a failed hash lookup as proof the nonce went to another transaction', async () => {
+    const lookupDown = {
+      ...nonceTooLow('a', [], false),
+      getTransaction: async () => Promise.reject(new Error('fetch failed')),
+    } as unknown as PublicClient;
+    await expect(sendContractTx({ wallet, broadcast: [lookupDown], to: GUARD, data: '0x', plan, beforeBroadcast: noWrite })).rejects.toThrow(
+      /^TX_BROADCAST_FAILED: nonce too low: next nonce 6, tx nonce 5$/,
+    );
+  });
+
+  it('reads "nonce too low" plus an unknown hash as TX_NONCE_USED through viem\'s http transport', async () => {
+    const methods: string[] = [];
+    const client = stubClient((method) => {
+      methods.push(method);
+      if (method === 'eth_getBlockByNumber') return { result: { number: '0x64', hash: HASH_A, timestamp: '0x6b49d200', baseFeePerGas: toHex(500n * GWEI), transactions: [] } };
+      if (method === 'eth_sendRawTransaction') return { error: { code: -32000, message: 'nonce too low' } };
+      if (method === 'eth_getTransactionByHash') return { result: null };
+      return { error: { code: -32601, message: 'method not found' } };
+    });
+    await expect(sendContractTx({ wallet, broadcast: [client], to: GUARD, data: '0x', plan, beforeBroadcast: noWrite })).rejects.toThrow(/^TX_NONCE_USED$/);
+    expect(methods).toEqual(['eth_getBlockByNumber', 'eth_sendRawTransaction', 'eth_getTransactionByHash']);
+  });
+
+  it('keeps looking at the other clients when one answers null instead of a hash', async () => {
+    const log: string[] = [];
+    const nullNode = node('null', log, { send: async () => null });
+    const hash = await sendContractTx({ wallet, broadcast: [nullNode, node('ok', log)], to: GUARD, data: '0x', plan, beforeBroadcast: noWrite });
+    expect(hash).toMatch(/^0x[0-9a-f]{64}$/);
+    expect(log).toEqual(['null:getBlock', 'null:send', 'ok:send']);
+    await expect(sendContractTx({ wallet, broadcast: [node('null', [], { send: async () => null })], to: GUARD, data: '0x', plan, beforeBroadcast: noWrite })).rejects.toThrow(
+      /^TX_BROADCAST_FAILED: TX_BAD_REPLY$/,
+    );
+    await expect(sendContractTx({ wallet, broadcast: [node('n', [], { send: async () => 42 })], to: GUARD, data: '0x', plan, beforeBroadcast: noWrite })).rejects.toThrow(
+      /^TX_BROADCAST_FAILED: TX_BAD_REPLY$/,
+    );
   });
 
   it('recognises a node\'s "already known" JSON-RPC error through viem\'s http transport', async () => {
@@ -378,11 +475,20 @@ describe('waitMined', () => {
     expect(await waitMined(once(receipt(100n, HASH_A, { l1Fee: 7n })) as never, TX, { pollMs: 1 })).toMatchObject({ l1Fee: 7n });
   });
 
-  it('times out when no receipt appears', async () => {
+  it('times out when no receipt appears, without a lastSeenBlock', async () => {
     const client = { getTransactionReceipt: notFound, getBlockNumber: async () => 100n };
     const started = Date.now();
-    expect(await waitMined(client as never, TX, { timeoutMs: 40, pollMs: 5 })).toEqual({ status: 'timeout', txHash: TX });
+    expect(await waitMined(client as never, TX, { timeoutMs: 40, pollMs: 5 })).toStrictEqual({ status: 'timeout', txHash: TX });
     expect(Date.now() - started).toBeGreaterThanOrEqual(40);
+  });
+
+  it('times out with lastSeenBlock when the receipt never got deep enough', async () => {
+    const client = { getTransactionReceipt: async () => receipt(100n, HASH_A), getBlockNumber: async () => 101n };
+    expect(await waitMined(client as never, TX, { confirmations: 2, timeoutMs: 40, pollMs: 5 })).toStrictEqual({
+      status: 'timeout',
+      txHash: TX,
+      lastSeenBlock: 100n,
+    });
   });
 
   it('keeps waiting through a reorg and reports the block the transaction ended up in', async () => {
@@ -403,7 +509,7 @@ describe('waitMined', () => {
   it('never reports a receipt that vanished after the confirmations', async () => {
     let polls = 0;
     const client = { getBlockNumber: async () => 200n, getTransactionReceipt: async () => (++polls === 1 ? receipt(100n, HASH_A) : notFound()) };
-    expect(await waitMined(client as never, TX, { timeoutMs: 40, pollMs: 5 })).toEqual({ status: 'timeout', txHash: TX });
+    expect(await waitMined(client as never, TX, { timeoutMs: 40, pollMs: 5 })).toStrictEqual({ status: 'timeout', txHash: TX, lastSeenBlock: 100n });
     expect(polls).toBeGreaterThan(2);
   });
 
