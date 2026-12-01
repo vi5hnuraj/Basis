@@ -2,7 +2,8 @@ import { useId } from 'react';
 import { fieldLabel, formatFieldValue, isPreviewExpired, previewExpiry, type ChatPreview, type PreviewStatus } from '../../lib/liveChat';
 
 const SIGNATURE_NOTE = "Needs the owner's signature: this loosens a limit, so it cannot apply from here.";
-const APPLIED_NOTE = 'Applied. The stricter limits are in force now.';
+// The overlay is saved for the agent, which reads it on its next check, so say that and not "in force now".
+const APPLIED_NOTE = 'Applied. The agent picks up the stricter limits on its next check.';
 const FAILED_FALLBACK = 'The change was not confirmed.';
 
 /**

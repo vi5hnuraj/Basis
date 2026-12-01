@@ -724,7 +724,7 @@ describe('ChatTurns', () => {
 
   it('shows a preview as applied once its state says so, with no button left', () => {
     const html = show(withPreviewState(turns, 'act-1', { status: 'applied' }));
-    expect(html).toContain('Applied. The stricter limits are in force now.');
+    expect(html).toContain('Applied. The agent picks up the stricter limits on its next check.');
     expect(html).not.toContain('<button');
     const before = show(turns);
     expect(before).not.toContain('Applied.');
@@ -789,7 +789,7 @@ describe('ActionPreview', () => {
 
   it('says applied only for the applied status, and then offers no button', () => {
     const applied = previewHtml(tightening, 'applied');
-    expect(applied).toContain('Applied. The stricter limits are in force now.');
+    expect(applied).toContain('Applied. The agent picks up the stricter limits on its next check.');
     expect(applied).not.toContain('<button');
     expect(applied).not.toContain('expires in');
     for (const status of ['idle', 'confirming', 'failed'] as const) expect(previewHtml(tightening, status, 'x')).not.toContain('Applied.');
