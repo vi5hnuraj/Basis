@@ -1,0 +1,120 @@
+/* The live terminal and the Verify page. Every class starts with .gt- and every rule lives under .gt-root, so none of it
+   touches the sandbox console (styles.css). Each part keeps its own stylesheet next to its components; this file holds
+   the tokens, the shared primitives and the page layout, and pulls the others in. */
+@import './components/live/gt-top.css';
+@import './components/live/gt-below.css';
+@import './components/live/gt-chat.css';
+@import './components/live/gt-verify.css';
+
+html:has(.gt-root){background:#0a0b0d}
+
+.gt-root{
+  --gt-bg:#0a0b0d;
+  --gt-panel:#111317;
+  --gt-panel-2:#171a1f;
+  --gt-line:#262b33;
+  --gt-line-soft:#1c2027;
+  --gt-ink:#eceef2;
+  --gt-dim:#a0a8b3;
+  --gt-accent:#c9f24e;
+  --gt-on-accent:#0c1203;
+  --gt-good:#7fdc8c;
+  --gt-bad:#ff8a78;
+  --gt-warn:#f2c066;
+  --gt-info:#82b8ff;
+  --gt-good-bg:#12261a;
+  --gt-bad-bg:#2b1613;
+  --gt-warn-bg:#2b2210;
+  --gt-info-bg:#122234;
+  --gt-good-line:#25563a;
+  --gt-bad-line:#6a2c25;
+  --gt-warn-line:#6b5420;
+  --gt-info-line:#25496e;
+  --gt-s-1:4px;
+  --gt-s-2:8px;
+  --gt-s-3:12px;
+  --gt-s-4:16px;
+  --gt-s-5:24px;
+  --gt-s-6:32px;
+  --gt-r-sm:6px;
+  --gt-r-md:10px;
+  --gt-mono:ui-monospace,SFMono-Regular,"SF Mono",Menlo,Consolas,monospace;
+
+  min-height:100vh;
+  background:var(--gt-bg);
+  color:var(--gt-ink);
+  font:14px/1.5 Inter,ui-sans-serif,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;
+}
+.gt-root *,.gt-root *::before,.gt-root *::after{box-sizing:border-box}
+.gt-root h1,.gt-root h2,.gt-root h3,.gt-root p,.gt-root ul,.gt-root ol,.gt-root dl,.gt-root dd{margin:0;padding:0}
+.gt-root ul,.gt-root ol{list-style:none}
+.gt-root a{color:inherit}
+
+/* Shared primitives. */
+.gt-card{background:var(--gt-panel);border:1px solid var(--gt-line);border-radius:var(--gt-r-md);padding:var(--gt-s-4);min-width:0}
+.gt-card-head{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:var(--gt-s-2) var(--gt-s-3);margin-bottom:var(--gt-s-3)}
+.gt-root .gt-title{font-size:12px;font-weight:650;line-height:1.3;letter-spacing:.08em;text-transform:uppercase;color:var(--gt-dim)}
+.gt-note{font-size:12px;line-height:1.5;color:var(--gt-dim)}
+.gt-num{font-family:var(--gt-mono);font-variant-numeric:tabular-nums}
+.gt-dim{color:var(--gt-dim)}
+.gt-good{color:var(--gt-good)}
+.gt-bad{color:var(--gt-bad)}
+.gt-warn{color:var(--gt-warn)}
+.gt-info{color:var(--gt-info)}
+.gt-sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap}
+
+.gt-chip{display:inline-flex;align-items:center;gap:6px;padding:2px 9px;border:1px solid var(--gt-line);border-radius:999px;background:var(--gt-panel-2);color:var(--gt-ink);font-size:11px;font-weight:700;letter-spacing:.06em;line-height:1.5;white-space:nowrap}
+.gt-chip--good{color:var(--gt-good);background:var(--gt-good-bg);border-color:var(--gt-good-line)}
+.gt-chip--bad{color:var(--gt-bad);background:var(--gt-bad-bg);border-color:var(--gt-bad-line)}
+.gt-chip--warn{color:var(--gt-warn);background:var(--gt-warn-bg);border-color:var(--gt-warn-line)}
+.gt-chip--info{color:var(--gt-info);background:var(--gt-info-bg);border-color:var(--gt-info-line)}
+.gt-chip--dim{color:var(--gt-dim)}
+.gt-chip--accent{color:var(--gt-on-accent);background:var(--gt-accent);border-color:var(--gt-accent)}
+
+/* Small square tags for facts that must not be missed: UNHEDGED, VIRTUAL, SAMPLE DATA. */
+.gt-tag{display:inline-block;padding:1px 6px;border:1px solid var(--gt-warn-line);border-radius:4px;color:var(--gt-warn);font-size:10px;font-weight:700;letter-spacing:.08em;line-height:1.6;white-space:nowrap}
+.gt-tag--info{color:var(--gt-info);border-color:var(--gt-info-line)}
+
+.gt-root .gt-btn{min-height:32px;padding:4px 12px;border:1px solid var(--gt-line);border-radius:var(--gt-r-sm);background:var(--gt-panel-2);color:var(--gt-ink);font:inherit;font-size:13px;font-weight:600;line-height:1.3;cursor:pointer}
+.gt-root .gt-btn:hover:not(:disabled){border-color:#3a414c;background:#1d2127}
+.gt-root .gt-btn:disabled{opacity:.5;cursor:not-allowed}
+.gt-root .gt-btn--primary{background:var(--gt-accent);border-color:var(--gt-accent);color:var(--gt-on-accent)}
+.gt-root .gt-btn--primary:hover:not(:disabled){background:#d7ff60;border-color:#d7ff60}
+.gt-root .gt-link{color:var(--gt-info);text-decoration:none;border-bottom:1px solid transparent}
+.gt-root .gt-link:hover{border-bottom-color:currentColor}
+.gt-root a:focus-visible,.gt-root button:focus-visible,.gt-root input:focus-visible,.gt-root textarea:focus-visible,.gt-root summary:focus-visible{outline:2px solid var(--gt-accent);outline-offset:2px}
+
+/* Notices for data that is not live, stale or missing. */
+.gt-banner{display:flex;flex-wrap:wrap;align-items:center;gap:var(--gt-s-2) var(--gt-s-3);padding:var(--gt-s-2) var(--gt-s-3);border:1px solid var(--gt-line);border-radius:var(--gt-r-sm);font-size:13px}
+.gt-banner--sample,.gt-banner--stale{background:var(--gt-warn-bg);border-color:var(--gt-warn-line);color:var(--gt-warn)}
+.gt-banner--down{background:var(--gt-bad-bg);border-color:var(--gt-bad-line);color:var(--gt-bad)}
+
+/* Page layout. The terminal is a column of full-width rows (bar, ticker) and then a main stack beside the chat. */
+.gt-page{max-width:1480px;margin:0 auto;padding:0 var(--gt-s-5) var(--gt-s-6)}
+.gt-rows{display:grid;gap:var(--gt-s-3);margin-bottom:var(--gt-s-4)}
+.gt-body{display:grid;grid-template-columns:minmax(0,1fr) 400px;gap:var(--gt-s-4);align-items:start}
+.gt-main{display:grid;gap:var(--gt-s-4);min-width:0}
+.gt-pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--gt-s-4)}
+.gt-aside{position:sticky;top:72px;min-width:0}
+.gt-footer{margin-top:var(--gt-s-5);padding-top:var(--gt-s-3);border-top:1px solid var(--gt-line-soft);font-size:12px;color:var(--gt-dim)}
+
+/* Below 1100px the page is one column. The main stack dissolves so the chat can sit after the position, before the tape. */
+@media(max-width:1100px){
+  .gt-body{grid-template-columns:minmax(0,1fr)}
+  .gt-main{display:contents}
+  .gt-edges{order:1}
+  .gt-now{order:2}
+  .gt-aside{position:static;order:3}
+  .gt-tape-wrap{order:4}
+  .gt-docs{order:5}
+}
+@media(max-width:700px){
+  .gt-page{padding:0 var(--gt-s-3) var(--gt-s-5)}
+  .gt-pair{grid-template-columns:minmax(0,1fr)}
+}
+@media(prefers-reduced-motion:reduce){
+  .gt-root *{transition:none!important;animation:none!important}
+}
+@media(pointer:coarse){
+  .gt-root .gt-btn{min-height:44px}
+}
