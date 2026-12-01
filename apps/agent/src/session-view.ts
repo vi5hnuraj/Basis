@@ -179,7 +179,7 @@ export interface VirtualFill {
  * Applies the same budget rules as the guard and throws instead of filling what the guard would refuse:
  * VIRTUAL_AMOUNT_INVALID, VIRTUAL_TIME_BACKWARDS, VIRTUAL_NOT_ACTIVE, VIRTUAL_EXIT_NOT_ALLOWED, VIRTUAL_EXIT_WINDOW,
  * VIRTUAL_EXIT_CAP, VIRTUAL_EXIT_INTERVAL, VIRTUAL_TRADE_CAP, VIRTUAL_SESSION_CAP, VIRTUAL_DAY_CAP,
- * VIRTUAL_INVENTORY_CAP, VIRTUAL_SELL_CAP, VIRTUAL_INSUFFICIENT_BALANCE. The cooldown is the caller's job.
+ * VIRTUAL_INVENTORY_CAP, VIRTUAL_SELL_CAP, VIRTUAL_INSUFFICIENT_BALANCE, VIRTUAL_COOLDOWN.
  * Advances intentNonce, like a mined execute.
  */
 export function applyVirtualFill(v: VirtualSession, f: VirtualFill, policy: AgentConfig['paperVirtual']['policy']): VirtualSession {
