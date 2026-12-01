@@ -170,12 +170,12 @@ describe('mode and agent state labels', () => {
 describe('edge meter text', () => {
   const [buy, sell] = state.edges;
   it('says what the agent compared and what it needed', () => {
-    expect(edgeText(buy!)).toBe('net +8 bps, needs 15 · HOLD');
-    expect(edgeText(sell!)).toBe(`net ${MINUS}105 bps, needs 15 · HOLD`);
-    expect(edgeText({ ...buy!, netBps: 21, action: 'TRADE' })).toBe('net +21 bps, needs 15 · TRADE');
+    expect(edgeText(buy!)).toBe('net +8 bps, needs 10 · HOLD');
+    expect(edgeText(sell!)).toBe(`net ${MINUS}105 bps, needs 10 · HOLD`);
+    expect(edgeText({ ...buy!, netBps: 21, action: 'TRADE' })).toBe('net +21 bps, needs 10 · TRADE');
   });
   it('measures progress toward the threshold, clamped to 0..1', () => {
-    expect(edgeProgress(buy!)).toBeCloseTo(8 / 15, 5);
+    expect(edgeProgress(buy!)).toBeCloseTo(8 / 10, 5);
     expect(edgeProgress(sell!)).toBe(0);
     expect(edgeProgress({ ...buy!, netBps: 99 })).toBe(1);
     expect(edgeProgress({ ...buy!, thresholdBps: 0, netBps: 3 })).toBe(1);

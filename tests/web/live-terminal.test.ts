@@ -60,7 +60,7 @@ describe('the terminal with the sample state', () => {
     expect(html).not.toContain('$');
   });
   it('shows the edge meter text, the tape, the limits, the evidence and the chat', () => {
-    expect(html).toContain('net +8 bps, needs 15 · HOLD');
+    expect(html).toContain('net +8 bps, needs 10 · HOLD');
     expect(html).toContain('Decision tape');
     expect(html).toContain('Limits');
     expect(html).toContain('Evidence');

@@ -284,7 +284,7 @@ describe('the owner overlay (stricter only)', () => {
     const net = Number(hold.result!.netBps);
     expect(net).toBeGreaterThanOrEqual(10);
     expect(net).toBeLessThan(200);
-    expect(r.state.edges[0]).toMatchObject({ thresholdBps: 205, action: 'HOLD' });
+    expect(r.state.edges[0]).toMatchObject({ thresholdBps: 200, action: 'HOLD' });
     expect(h.risk.requests).toHaveLength(0);
   });
 
@@ -388,7 +388,7 @@ describe('the model step', () => {
     const seen: ModelReviewInput[] = [];
     const h = await make(withModel(async () => review({ action: 'SKIP', sizeFractionBps: 0, reasonCode: 'BOOK_THIN', reasonSummary: 'thin' }), seen));
     const r = await h.tick();
-    expect(seen[0]).toMatchObject({ direction: 'BUY', amountInRaw: '25000000', thresholdBps: 15, gasBps: 5 });
+    expect(seen[0]).toMatchObject({ direction: 'BUY', amountInRaw: '25000000', thresholdBps: 10, gasBps: 5 });
     expect(lastEvent(h, 'MODEL').data).toMatchObject({ action: 'SKIP', reasonCode: 'BOOK_THIN', reasonSummary: 'thin', model: 'fake' });
     expect(h.gaps('HOLD')[0]!.decision.reasonCode).toBe('MODEL_SKIP');
     expect(r.decision).toMatchObject({ kind: 'HOLD', reason: 'MODEL_SKIP' });
@@ -555,7 +555,7 @@ describe('the published LiveState', () => {
     expect(s).toMatchObject({ schema: 'basis-live-state/1', mode: 'PAPER_VIRTUAL', chainId: 177, guard: null, anchor: null });
     expect(s.agent).toMatchObject({ state: 'RUNNING', lastError: null, strategySigner: h.strategy.address, riskSigner: h.risk.account.address, relayer: null, riskService: 'UP', keys: 'EPHEMERAL', loopIntervalMs: 10_000 });
     expect(s.edges.map((e) => e.direction)).toEqual(['BUY', 'SELL']);
-    expect(s.edges[0]).toMatchObject({ amountInRaw: '25000000', poolOutRaw: BUY_OUT.toString(), thresholdBps: 15, action: 'TRADE', reason: 'OK' });
+    expect(s.edges[0]).toMatchObject({ amountInRaw: '25000000', poolOutRaw: BUY_OUT.toString(), thresholdBps: 10, action: 'TRADE', reason: 'OK' });
     expect(s.edges[1]).toMatchObject({ direction: 'SELL', action: 'HOLD', reason: 'EDGE_BELOW_MINIMUM' });
     expect(s.position).toMatchObject({ quoteBalanceRaw: '50000000', riskBalanceRaw: BUY_OUT.toString(), virtual: true, unhedged: true });
     expect(s.position!.exchangeBidValueQuoteRaw).toBe(((BUY_OUT * wad('0.0810')) / 10n ** 30n).toString());

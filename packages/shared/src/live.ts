@@ -76,7 +76,7 @@ export interface LiveEdge {
   grossBps: number;
   gasBps: number;
   netBps: number;
-  /** minNetEdgeBps + safetyBufferBps in force for this tick. */
+  /** The minimum net edge in force for this tick. `netBps` already excludes gas and the safety buffer. */
   thresholdBps: number;
   action: 'TRADE' | 'HOLD';
   reason: string;

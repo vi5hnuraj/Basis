@@ -646,7 +646,7 @@ class Tick {
   async displayEdges(): Promise<void> {
     const gap = this.tickGap();
     const s = this.sample!;
-    const threshold = gap.minNetEdgeBps + gap.safetyBufferBps;
+    const threshold = gap.minNetEdgeBps; // net already excludes gas and the safety buffer
     const size = BigInt(gap.targetTradeQuoteRaw);
     const mid = (s.bidWad + s.askWad) / 2n;
     const sellAmount = minBig(BigInt(this.view!.snapshot.riskBalanceRaw), mid > 0n ? (size * E12 * E18) / mid : 0n);
@@ -754,7 +754,7 @@ class Tick {
       direction: c.direction,
       amountInRaw: c.amountInRaw,
       netBps: c.edge.netBps,
-      thresholdBps: gap.minNetEdgeBps + gap.safetyBufferBps,
+      thresholdBps: gap.minNetEdgeBps,
       grossBps: c.edge.grossBps,
       gasBps: c.edge.gasBps,
       exchange: {
