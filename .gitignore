@@ -19,3 +19,16 @@ __pycache__/
 *.pyc
 contracts/evidence/*
 !contracts/evidence/README.md
+
+# From the team repository's main
+node_modules/
+.env
+.env.local
+decisions.jsonl
+contracts/out/
+contracts/cache/
+contracts/broadcast/
+.DS_Store
+THIRD_PARTY_NOTICES.md
+# The licence notices file stays tracked.
+!THIRD_PARTY_NOTICES.md

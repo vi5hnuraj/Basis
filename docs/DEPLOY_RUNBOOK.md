@@ -57,7 +57,8 @@ forge script script/DeployGuard.s.sol:DeployGuard --rpc-url https://mainnet.hsk.
 ```
 
 The Guard is created **paused**. The script prints `guard: address 0x...`. Keep it, and commit
-`contracts/broadcast/DeployGuard.s.sol/177/run-latest.json` (it holds the deploy transaction hash, no secrets).
+`contracts/broadcast/DeployGuard.s.sol/177/run-latest.json` with `git add -f`, since `contracts/broadcast/` is ignored
+(the file holds the deploy transaction hash, no secrets).
 
 Verify the source on Blockscout (**not yet run**; expect a partial match, because the
 build uses `bytecode_hash = none`):
