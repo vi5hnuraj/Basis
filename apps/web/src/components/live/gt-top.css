@@ -1,0 +1,141 @@
+/* Above the fold: the bar, the ticker, the edge meters, the last decision and the position.
+   Colours and spacing are the tokens from live.css. Every rule sits under .gt-root so none of it reaches the sandbox
+   console. Tone classes (.gt-good, .gt-bad, .gt-dim) are never overridden here, so a colour is never set on an element
+   that also carries one. */
+
+/* ---------- bar ---------- */
+.gt-root .gt-bar{
+  display:flex;flex-direction:column;gap:var(--gt-s-1);
+  margin-bottom:var(--gt-s-3);
+  padding:var(--gt-s-2) var(--gt-s-4);
+  background:var(--gt-panel);
+  border-bottom:1px solid var(--gt-line);
+}
+/* Two rows, each of which wraps on its own: identity and meaning on top, age, links and navigation below. */
+.gt-root .gt-bar-row{display:flex;flex-wrap:wrap;align-items:center;gap:var(--gt-s-1) var(--gt-s-4);min-width:0}
+/* Brand, mode and agent state never wrap apart: the group is one flex row that shrinks, and only the mode words wrap. */
+.gt-root .gt-bar-lead{display:flex;align-items:center;gap:var(--gt-s-3);flex:0 1 auto;min-width:0}
+.gt-root .gt-bar-id{display:flex;align-items:baseline;gap:var(--gt-s-3);flex:0 0 auto}
+.gt-root .gt-bar-brand{flex:0 0 auto;font-size:16px;font-weight:800;line-height:1.2;letter-spacing:.14em}
+.gt-root .gt-bar-sub{padding-left:var(--gt-s-3);border-left:1px solid var(--gt-line);font-size:12px;color:var(--gt-dim);white-space:nowrap}
+.gt-root .gt-bar-lead .gt-chip{flex:0 0 auto}
+.gt-root .gt-bar-lead .gt-bar-mode{flex:0 1 auto;min-width:0;white-space:normal;line-height:1.35}
+/* What the mode means, as visible text. It takes the rest of the first row and wraps its words rather than leaving it. */
+.gt-root .gt-bar-note{display:flex;align-items:baseline;gap:var(--gt-s-2);flex:1 1 280px;min-width:0}
+.gt-root .gt-bar-note .gt-tag{flex:0 0 auto}
+.gt-root .gt-bar-detail{flex:1 1 0;min-width:0;font-size:12px;line-height:1.4;color:var(--gt-dim)}
+.gt-root .gt-bar-data,
+.gt-root .gt-bar-links{display:flex;flex-wrap:wrap;align-items:center;gap:var(--gt-s-1) var(--gt-s-4);min-width:0}
+.gt-root .gt-bar-fact{display:inline-flex;align-items:center;gap:var(--gt-s-1);min-height:24px;font-size:12px;white-space:nowrap}
+.gt-root .gt-bar-nav{display:flex;align-items:center;gap:var(--gt-s-2);margin-left:auto}
+.gt-root .gt-bar-link{
+  display:inline-flex;align-items:center;min-height:28px;padding:2px var(--gt-s-3);
+  border:1px solid var(--gt-line);border-radius:var(--gt-r-sm);background:var(--gt-panel-2);
+  color:var(--gt-ink);font-size:13px;font-weight:600;line-height:1.3;text-decoration:none;
+}
+.gt-root .gt-bar-link:hover{border-color:var(--gt-info-line);color:var(--gt-info)}
+
+/* The subtitle goes first when the row gets crowded. */
+@media(max-width:1180px){
+  .gt-root .gt-bar-sub{display:none}
+}
+/* Pinned only from 1101px up (the width the terminal's two columns need), where the bar is two rows, about 72px. Below that
+   it wraps to four or five rows and would cover a large part of the screen, so it scrolls away with the page. */
+@media(min-width:1101px){
+  .gt-root .gt-bar{position:sticky;top:0;z-index:30}
+}
+@media(max-width:700px){
+  .gt-root .gt-bar{padding:var(--gt-s-2) var(--gt-s-3)}
+  .gt-root .gt-bar-lead{gap:var(--gt-s-2)}
+  /* The sample tag sits above the sentence instead of beside it, so the sentence keeps the full width. */
+  .gt-root .gt-bar-note{flex-wrap:wrap}
+  .gt-root .gt-bar-detail{flex-basis:100%}
+  .gt-root .gt-bar-brand{font-size:14px;letter-spacing:.1em}
+  .gt-root .gt-bar-lead .gt-chip{padding:2px var(--gt-s-2)}
+  .gt-root .gt-bar-lead .gt-bar-mode{border-radius:var(--gt-r-md)}
+}
+@media(pointer:coarse){
+  .gt-root .gt-bar-link{min-height:44px}
+  .gt-root .gt-bar-fact{min-height:32px}
+}
+
+/* ---------- ticker ---------- */
+.gt-root .gt-ticker{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:var(--gt-s-3)}
+.gt-root .gt-ticker-group{display:flex;flex-direction:column;gap:var(--gt-s-3)}
+.gt-root .gt-ticker-cols{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--gt-s-3) var(--gt-s-4)}
+.gt-root .gt-ticker-cols--one{grid-template-columns:minmax(0,1fr)}
+.gt-root .gt-ticker-col{min-width:0}
+.gt-root .gt-ticker-label{font-size:12px;line-height:1.4;color:var(--gt-dim)}
+.gt-root .gt-ticker-price{font-size:24px;line-height:1.25;font-weight:600}
+.gt-root .gt-ticker-sub{font-size:12px;line-height:1.5;color:var(--gt-dim)}
+.gt-root .gt-ticker-meta{display:flex;flex-wrap:wrap;gap:var(--gt-s-1) var(--gt-s-4);padding-top:var(--gt-s-2);border-top:1px solid var(--gt-line-soft);font-size:12px}
+.gt-root .gt-ticker-meta div{display:flex;gap:var(--gt-s-1)}
+.gt-root .gt-ticker-meta dt{color:var(--gt-dim)}
+.gt-root .gt-ticker-na{font-size:14px;color:var(--gt-dim)}
+/* Groups share one height; whatever closes each group (spread line, fee and block, caption) sits at the bottom. */
+.gt-root .gt-ticker-group > :last-child{margin-top:auto}
+@media(max-width:900px){
+  .gt-root .gt-ticker{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .gt-root .gt-ticker-group:last-child{grid-column:1 / -1}
+}
+@media(max-width:600px){
+  .gt-root .gt-ticker{grid-template-columns:minmax(0,1fr)}
+}
+
+/* ---------- the three cards under the ticker ---------- */
+.gt-root .gt-edge,
+.gt-root .gt-last,
+.gt-root .gt-pos{display:flex;flex-direction:column;gap:var(--gt-s-3)}
+.gt-root .gt-edge .gt-card-head,
+.gt-root .gt-last .gt-card-head,
+.gt-root .gt-pos .gt-card-head{margin-bottom:0}
+
+/* ---------- edge meter ---------- */
+.gt-root .gt-edge-line{font-size:20px;line-height:1.3;font-weight:600;overflow-wrap:anywhere}
+.gt-root .gt-edge-track{position:relative;height:14px;border:1px solid var(--gt-line);border-radius:999px;background:var(--gt-panel-2)}
+.gt-root .gt-edge-fill{position:absolute;top:0;bottom:0;left:0;border-radius:999px;transition:width .3s ease}
+.gt-root .gt-edge-fill--go{background:var(--gt-good)}
+.gt-root .gt-edge-fill--near{background:var(--gt-warn)}
+.gt-root .gt-edge-fill--hold{background:var(--gt-dim)}
+/* The end of the track is the bar the edge has to clear; the tick sticks out so it reads even when the fill is empty. */
+.gt-root .gt-edge-tick{position:absolute;top:-5px;bottom:-5px;right:-1px;width:2px;border-radius:1px;background:var(--gt-ink)}
+.gt-root .gt-edge-scale{display:flex;justify-content:space-between;margin-top:var(--gt-s-2);font-size:11px;color:var(--gt-dim)}
+.gt-root .gt-edge-stack{font-size:13px;overflow-wrap:anywhere}
+.gt-root .gt-edge-size{font-size:13px}
+
+/* ---------- last decision ---------- */
+.gt-root .gt-last-reason{font-size:20px;line-height:1.3;font-weight:600;overflow-wrap:anywhere}
+.gt-root .gt-last-when{display:flex;flex-wrap:wrap;align-items:center;gap:var(--gt-s-1) var(--gt-s-3);font-size:13px;color:var(--gt-dim)}
+.gt-root .gt-last-facts{display:grid;grid-template-columns:repeat(auto-fit,minmax(110px,1fr));gap:var(--gt-s-3)}
+.gt-root .gt-last-facts dt,
+.gt-root .gt-pos-facts dt{font-size:12px;line-height:1.4;color:var(--gt-dim)}
+.gt-root .gt-last-facts dd{font-size:15px;font-weight:600}
+.gt-root .gt-last-ref{display:flex;flex-wrap:wrap;align-items:baseline;gap:var(--gt-s-1) var(--gt-s-3);margin-top:auto;padding-top:var(--gt-s-3);border-top:1px solid var(--gt-line-soft);font-size:12px;color:var(--gt-dim)}
+
+/* ---------- position and P&L ---------- */
+.gt-root .gt-pos-tags{display:flex;flex-wrap:wrap;gap:var(--gt-s-2)}
+.gt-root .gt-pos-virtual{font-size:13px;color:var(--gt-ink)}
+.gt-root .gt-pos-stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:var(--gt-s-3) var(--gt-s-4);align-items:baseline}
+.gt-root .gt-pos-stat{min-width:0}
+.gt-root .gt-pos-big{font-size:24px;line-height:1.25;font-weight:600}
+.gt-root .gt-pos-mid{font-size:18px;line-height:1.35;font-weight:600}
+.gt-root .gt-pos-label{font-size:12px;line-height:1.4;color:var(--gt-dim)}
+.gt-root .gt-pos-sub{font-size:12px;line-height:1.5}
+.gt-root .gt-pos-facts{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:var(--gt-s-3);padding-top:var(--gt-s-3);border-top:1px solid var(--gt-line-soft)}
+.gt-root .gt-pos-facts dd{font-size:14px;font-weight:600}
+
+@media(max-width:700px){
+  .gt-root .gt-ticker-price,
+  .gt-root .gt-pos-big{font-size:22px}
+  .gt-root .gt-edge-line,
+  .gt-root .gt-last-reason{font-size:18px}
+}
+@media(prefers-reduced-motion:reduce){
+  .gt-root .gt-edge-fill{transition:none}
+}
+/* Windows high-contrast mode drops background colours, which would erase the bar: draw the fill and tick in system colours. */
+@media(forced-colors:active){
+  .gt-root .gt-edge-track{border-color:CanvasText}
+  .gt-root .gt-edge-fill{background:Highlight;forced-color-adjust:none}
+  .gt-root .gt-edge-tick{background:CanvasText;forced-color-adjust:none}
+}
