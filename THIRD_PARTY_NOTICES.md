@@ -2,10 +2,7 @@
 
 Generated from local installed package.json metadata on 2026-10-26; exact resolution is pinned in `pnpm-lock.yaml`. This is a metadata inventory, not a legal opinion or a claim that every redistribution obligation is discharged. Keep applicable upstream copyright/license/NOTICE files with any redistribution; inspect bundled output and platform-specific optional dependencies in the release environment. Package-declared license expressions can have conditions and exceptions.
 
-## Project provenance (prior art)
-
-| Source | Licence | How it is used here |
-|---|---|---|
+**Project source license: MIT** (see `LICENSE`). © 2026 BASIS contributors.
 
 The dependency tables below were generated on 2026-10-26 and have not been regenerated since.
 

@@ -71,7 +71,9 @@ Contract tests need Foundry; see the last section of the user manual.
 
 ## Credits
 
-Licences and notices are in [LICENSE](LICENSE) and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+The Guard contract, simulation sandbox, exchange feed, gap strategy, independent risk check and evidence chain are this team's own work.
+
+Dependency licences are inventoried in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md); the project is MIT ([LICENSE](LICENSE)).
 
 ## Layout
 
@@ -298,7 +300,7 @@ point it at the session with `setRoles(owner, operator, feeRecipient, session)`,
 
 Real and verified here: contract logic and 10 unit tests, agent decision loop, mainnet connectivity (chain 177), the site.
 
-Not done yet: no deployment to HSK mainnet, no HSKSwap pool or router address configured, no live exchange price endpoint wired. Those are configuration, not code — the agent reads both from environment variables. The site's prices are simulated.
+Not done yet: no deployment to HSK mainnet, no funded session, no live exchange price endpoint wired. The HSKSwap router and `WHSK/USDT` pool addresses are verified and stored in `config/addresses.json`. Those are configuration, not code — the agent reads both from environment variables. The site's prices are simulated.
 
 ## Why BASIS is original
 
@@ -315,5 +317,6 @@ together:
   high-water mark, and a shortfall index that haircuts every claim pro rata rather than letting the
   first claimant drain the pool.
 
-All of it is enforced on HSK Chain Mainnet (chain ID 177) against the live `WHSK/USDT` pool. The
-dashboard's prices are simulated and labelled as such; nothing on the page touches the chain.
+The contracts are written for HSK Chain Mainnet (chain ID 177) and the `WHSK/USDT` pool they target is
+verified live on that chain, but the contracts are **not deployed yet**. The dashboard's prices are
+simulated and labelled as such; nothing on the page touches the chain.
