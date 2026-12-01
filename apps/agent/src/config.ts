@@ -200,7 +200,7 @@ export const agentConfigSchema = z
         url: loopbackUrl.default('http://127.0.0.1:8787'),
         port: int(1, 65_535).default(8787),
         maxExchangeDivergenceBps: bps().default(30),
-        crossCheckBandBps: bps().default(150),
+        crossCheckBandBps: bps().default(400),
         requireCrossCheck: z.boolean().default(true),
         maxBlockDistance: int(0, 100).default(3),
       })

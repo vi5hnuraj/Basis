@@ -36,7 +36,7 @@
     "url": "http://127.0.0.1:8787",
     "port": 8787,
     "maxExchangeDivergenceBps": 30,
-    "crossCheckBandBps": 150,
+    "crossCheckBandBps": 400,
     "requireCrossCheck": true,
     "maxBlockDistance": 3
   },
