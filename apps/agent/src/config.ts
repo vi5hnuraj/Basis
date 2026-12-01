@@ -214,10 +214,11 @@ export const agentConfigSchema = z
       .prefault({}),
     tx: z
       .strictObject({
-        // Hard ceilings: execute uses about 253k gas, so 2M is a typo; gas costs about 500 gwei, so a cap above
-        // 100,000 gwei protects nothing. Zero confirmations is for the local fork only (LIVE needs at least 1).
+        // Hard ceilings that refuse one stray digit on the defaults: execute uses about 253k gas, so 2M (the 400k
+        // default x10 is 4M) is a typo; the base fee is about 500 gwei, so the cap stops at 10,000 gwei (about 20x;
+        // the 2,000 gwei default x10 is 20,000). Zero confirmations is for the local fork only (LIVE needs at least 1).
         gas: raw(21_000n, 2_000_000n).default('400000'),
-        maxFeePerGasCapWei: raw(1n, 10n ** 14n).default('2000000000000'),
+        maxFeePerGasCapWei: raw(1n, 10n ** 13n).default('2000000000000'),
         confirmations: int(0, 64).default(2),
         timeoutMs: int(1_000, 3_600_000).default(120_000),
       })
