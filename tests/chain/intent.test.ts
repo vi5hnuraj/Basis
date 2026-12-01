@@ -98,6 +98,24 @@ describe('signIntent / recoverIntentSigner', () => {
       await expect(recoverIntentSigner(GUARD, goldenIntent, bad as Hex)).rejects.toThrow('SIGNATURE_INVALID');
     }
   });
+
+  it('rejects r = 0, s = 0, r >= n and an off-curve r as SIGNATURE_INVALID, never a library error', async () => {
+    const N = 0xfffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364141n;
+    const sig = (r: bigint, s: bigint) => `0x${numberToHex(r, { size: 32 }).slice(2)}${numberToHex(s, { size: 32 }).slice(2)}1b` as Hex;
+    // r = 5 is in range, but 5^3 + 7 has no square root mod p: no curve point has that x.
+    const offCurve = sig(5n, 1n);
+    await expect(recoverAddress({ hash: intentDigest(GUARD, goldenIntent), signature: offCurve })).rejects.toThrow(/not on curve/);
+    for (const bad of [sig(0n, 1n), sig(1n, 0n), sig(N, 1n), sig(N + 1n, 1n), offCurve]) {
+      await expect(recoverIntentSigner(GUARD, goldenIntent, bad)).rejects.toThrow(/^SIGNATURE_INVALID$/);
+    }
+  });
+
+  it('keeps the intent error code when the intent or guard itself is bad', async () => {
+    const account = privateKeyToAccount(generatePrivateKey());
+    const signature = await signIntent(account, GUARD, goldenIntent);
+    await expect(recoverIntentSigner('0x0000000000000000000000000000000000000000', goldenIntent, signature)).rejects.toThrow('GUARD_UNDEPLOYED');
+    await expect(recoverIntentSigner(GUARD, { ...goldenIntent, amountInRaw: 0n }, signature)).rejects.toThrow('INVALID_INTENT_AMOUNT');
+  });
 });
 
 describe('intentToJson / intentFromJson', () => {

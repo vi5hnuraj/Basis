@@ -125,16 +125,25 @@ export async function signIntent(account: LocalAccount, guard: Address, i: Trade
   return account.signTypedData(typedIntent(guard, i));
 }
 
+const SECP256K1_N = 0xfffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364141n;
 const SECP256K1_HALF_N = 0x7fffffffffffffffffffffffffffffff5d576e7357a4501ddfe92f46681b20a0n;
 
 /**
- * Accepts only what the guard's ECDSA.recover accepts (65 bytes, v 27 or 28, low s), so a signature that passes
- * here cannot revert on-chain for its shape. viem alone would also take v 0/1 and high s.
+ * Accepts only what the guard's ECDSA.recover accepts (65 bytes, v 27 or 28, 0 < r < n, 0 < s <= n/2, r on the curve),
+ * so a signature that passes here cannot revert on-chain for its shape; anything else is SIGNATURE_INVALID.
+ * viem alone would also take v 0/1 and high s, and throws its own errors for the rest.
  */
 export async function recoverIntentSigner(guard: Address, i: TradeIntent, signature: Hex): Promise<Address> {
+  const typed = typedIntent(guard, i); // a bad intent or guard keeps its own error code
   if (typeof signature !== 'string' || !/^0x[0-9a-fA-F]{130}$/.test(signature)) throw Error('SIGNATURE_INVALID');
+  const r = hexToBigInt(`0x${signature.slice(2, 66)}`);
   const s = hexToBigInt(`0x${signature.slice(66, 130)}`);
   const v = Number.parseInt(signature.slice(130), 16);
-  if ((v !== 27 && v !== 28) || s > SECP256K1_HALF_N) throw Error('SIGNATURE_INVALID');
-  return recoverTypedDataAddress({ ...typedIntent(guard, i), signature });
+  if ((v !== 27 && v !== 28) || r === 0n || r >= SECP256K1_N || s === 0n || s > SECP256K1_HALF_N) throw Error('SIGNATURE_INVALID');
+  try {
+    return await recoverTypedDataAddress({ ...typed, signature });
+  } catch {
+    // e.g. an r with no point on the curve: ecrecover returns address(0) there and the guard reverts.
+    throw Error('SIGNATURE_INVALID');
+  }
 }
