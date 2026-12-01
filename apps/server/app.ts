@@ -5,8 +5,10 @@ import path from 'node:path';
 import {sealEvidence} from '../../scripts/evidence.js';
 import {SimulationSession} from '../worker/src/simulation.js';
 import {createDecisionEngine,type DecisionEngine} from './ai-decision.js';
+import {registerLiveRoutes} from './live-routes.js';
+import type {LiveSource} from '../../packages/shared/src/live.js';
 
-export function createApp(options:{origin?:string;buildSha?:string;intervalMs?:number;decision?:DecisionEngine}={}){
+export function createApp(options:{origin?:string;buildSha?:string;intervalMs?:number;decision?:DecisionEngine;live?:(LiveSource&{close?:()=>void})|null}={}){
  const origin=options.origin??'http://localhost:3100';
  const decision=options.decision??createDecisionEngine({adapter:null,provider:'sub2api',model:null});
  const app=Fastify({logger:false,bodyLimit:16384});
@@ -17,6 +19,8 @@ export function createApp(options:{origin?:string;buildSha?:string;intervalMs?:n
  const get=(request:any,reply:any)=>{const entry=sessions.get(request.params.id);if(!entry){fail(reply,'NOT_FOUND','Synthetic session not found',404);return null;}const supplied=String(request.headers.authorization??'').replace(/^Bearer /,'');const a=Buffer.from(supplied),b=Buffer.from(entry.token);if(a.length!==b.length||!timingSafeEqual(a,b)){fail(reply,'UNAUTHORIZED','A scoped synthetic session token is required',401);return null;}return entry;};
  app.addHook('onRequest',async(req,reply)=>{reply.header('X-Content-Type-Options','nosniff').header('Referrer-Policy','no-referrer');if(req.method!=='GET'&&req.method!=='HEAD'&&req.headers.origin!==origin)return fail(reply,'ORIGIN_REJECTED','Same-origin request required',403);});
  app.setErrorHandler((error,_req,reply)=>{const m=error instanceof Error?error.message:'';const code=/^[A-Z][A-Z0-9_]{2,80}$/.test(m)?m:'REQUEST_FAILED';reply.code(code.includes('VERSION')?409:400).send({code,message:code==='REQUEST_FAILED'?'Request failed; no live action was performed':code,retryable:false});});
+ // Live view: read-only routes over what the agent processes write. The server itself never signs or broadcasts.
+ if(options.live){const live=options.live;app.register(async(instance)=>{await registerLiveRoutes(instance,live);});app.addHook('onClose',async()=>live.close?.());}
  app.get('/api/health',async()=>{const info=decision.info();return {status:'ok',dataMode:'SIMULATION',chainId:177,buildSha:options.buildSha??null,liveFundsEnabled:false,model:info.status==='CONFIGURED'?{status:'CONFIGURED',provider:info.provider,name:info.model,role:'ADVISORY_DECISION_ENGINE'}:'NOT_CONFIGURED',database:'NOT_CONNECTED_TO_DEMO',worker:'SYNTHETIC_PROCESS_LOCAL',browserAcceptance:'NOT_RUN'};});
  app.get('/api/demo',async()=>state({session:demo,running:false}));
  app.get('/api/demo/decision',async(req)=>decision.decide('demo',req.ip,await demo.decisionInput()));
