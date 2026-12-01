@@ -1,4 +1,15 @@
 node_modules/
+.env
+.env.local
+decisions.jsonl
+contracts/out/
+contracts/cache/
+contracts/broadcast/
+.DS_Store
+THIRD_PARTY_NOTICES.md
+
+# Sandbox, server, packages and Guard
+node_modules/
 .next/
 dist/
 coverage/
@@ -19,3 +30,5 @@ __pycache__/
 *.pyc
 contracts/evidence/*
 !contracts/evidence/README.md
+# The licence notices file stays tracked.
+!THIRD_PARTY_NOTICES.md

@@ -42,7 +42,7 @@ In a second terminal: `anvil --fork-url https://mainnet.hsk.xyz --port 8546`. Th
 ```powershell
 $env:OWNER_ADDRESS = "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266"   # Anvil's public test account, local only
 $env:FOUNDRY_BROADCAST = "broadcast-fork"                          # keeps rehearsal files out of broadcast/
-forge script script/Deploy.s.sol:Deploy --rpc-url http://127.0.0.1:8546 --sender $env:OWNER_ADDRESS --unlocked --broadcast --remappings "@openzeppelin/contracts/=$OZ/"
+forge script script/DeployGuard.s.sol:DeployGuard --rpc-url http://127.0.0.1:8546 --sender $env:OWNER_ADDRESS --unlocked --broadcast --remappings "@openzeppelin/contracts/=$OZ/"
 ```
 
 A wrong address or a venue mismatch makes the constructor revert, so a successful deploy also proves the
@@ -53,11 +53,12 @@ router, factory, WHSK, USDT and pool agree with each other.
 ```powershell
 Remove-Item Env:FOUNDRY_BROADCAST -ErrorAction SilentlyContinue
 $env:OWNER_ADDRESS = "0x<your owner address>"
-forge script script/Deploy.s.sol:Deploy --rpc-url https://mainnet.hsk.xyz --account owner --broadcast --remappings "@openzeppelin/contracts/=$OZ/"
+forge script script/DeployGuard.s.sol:DeployGuard --rpc-url https://mainnet.hsk.xyz --account owner --broadcast --remappings "@openzeppelin/contracts/=$OZ/"
 ```
 
 The Guard is created **paused**. The script prints `guard: address 0x...`. Keep it, and commit
-`contracts/broadcast/Deploy.s.sol/177/run-latest.json` (it holds the deploy transaction hash, no secrets).
+`contracts/broadcast/DeployGuard.s.sol/177/run-latest.json` with `git add -f`, since `contracts/broadcast/` is ignored
+(the file holds the deploy transaction hash, no secrets).
 
 Verify the source on Blockscout (**not yet run**; expect a partial match, because the
 build uses `bytecode_hash = none`):

@@ -1,3 +1,5 @@
+# One Foundry project for both contract sets: the Guard (TradingSessionGuard) and BasisSession/BasisVault.
+# The Guard imports OpenZeppelin from ../node_modules, so run `pnpm install` at the repository root first.
 [profile.default]
 src = "src"
 test = "test"
@@ -11,8 +13,10 @@ optimizer_runs = 200
 via_ir = true
 bytecode_hash = "none"
 fs_permissions = [{ access = "read", path = "./test/fixtures" }]
+
 [fuzz]
 runs = 256
+
 [invariant]
 runs = 64
 depth = 32
