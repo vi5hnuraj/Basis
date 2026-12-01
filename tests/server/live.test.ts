@@ -236,6 +236,16 @@ describe('live source and routes', () => {
     expect(body.data.agent.lastError).toBe('STATE_FILE_MALFORMED');
   });
 
+  it('overlay(): missing is null, corrupt or wrong-shaped throws OVERLAY_INVALID without contents', async () => {
+    const { source } = await build();
+    expect(await source.overlay()).toBeNull();
+    await writeFile(path.join(dir, 'overlay.json'), '{"secret-ish": tru');
+    await expect(source.overlay()).rejects.toThrow('OVERLAY_INVALID: not valid JSON');
+    await writeFile(path.join(dir, 'overlay.json'), '{"preset":"BALANCED"}');
+    await expect(source.overlay()).rejects.toThrow('OVERLAY_INVALID: wrong shape');
+    await expect(source.overlay()).rejects.not.toThrow(/BALANCED/);
+  });
+
   it('defaultLiveDir honours BASIS_LIVE_DIR and defaults to data/live under the repo', () => {
     expect(defaultLiveDir({ BASIS_LIVE_DIR: path.join(tmpdir(), 'x-live') })).toBe(path.resolve(tmpdir(), 'x-live'));
     expect(defaultLiveDir({})).toBe(path.resolve('data/live'));
