@@ -95,6 +95,20 @@ const raw = (min = 0n, max?: bigint) =>
   });
 const nonEmpty = z.string().min(1, 'must not be empty');
 const envName = z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/, 'expected an environment variable name');
+// A private key pasted into a path or name field would be repeated by every message that names that field, so such a
+// value is refused, and the refusal does not repeat it either.
+const KEY_RUN = /[0-9a-fA-F]{64}/;
+const noKeyMaterial = (v: string) => !KEY_RUN.test(v);
+const looksLikeKey = { message: 'holds 64 hex digits in a row, like a private key: refused, and not shown' };
+const keyPath = nonEmpty.refine(noKeyMaterial, looksLikeKey);
+const keyEnvName = envName.refine(noKeyMaterial, looksLikeKey);
+/** A raw decimal string as a bigint, or null when it is not one (its own field already reports that). */
+const big = (v: unknown): bigint | null => (typeof v === 'string' && isRaw(v) ? BigInt(v) : null);
+const exceeds = (a: unknown, b: unknown) => {
+  const x = big(a);
+  const y = big(b);
+  return x !== null && y !== null && x > y;
+};
 const httpUrl = z.string().refine((v) => ['http:', 'https:'].includes(parseUrl(v)?.protocol ?? ''), { message: 'expected an http(s) URL' });
 // Reads decide trades and the raw transaction goes out the same way: plain http only to a node on this machine.
 const rpcUrl = z.string().refine(
@@ -121,8 +135,8 @@ const address = z
 const keySource = z.discriminatedUnion(
   'kind',
   [
-    z.strictObject({ kind: z.literal('keystore'), path: nonEmpty, passwordEnv: envName }),
-    z.strictObject({ kind: z.literal('envFile'), path: nonEmpty, variable: envName }),
+    z.strictObject({ kind: z.literal('keystore'), path: keyPath, passwordEnv: keyEnvName }),
+    z.strictObject({ kind: z.literal('envFile'), path: keyPath, variable: keyEnvName }),
     z.strictObject({ kind: z.literal('ephemeral') }),
   ],
   { error: 'expected { kind: "keystore", path, passwordEnv } | { kind: "envFile", path, variable } | { kind: "ephemeral" }' },
@@ -132,7 +146,8 @@ const ephemeral = () => ({ kind: 'ephemeral' as const });
 const NOT_A_CONTRACT = new Set<string>([`0x${'0'.repeat(40)}`, `0x${'0'.repeat(39)}1`]);
 
 const keyIdentity = (k: KeySource): string | null => {
-  if (k.kind === 'ephemeral') return null;
+  // Cross-field rules also run on values that failed their own checks (zod v4 checks do not abort), so stay defensive.
+  if (k.kind === 'ephemeral' || typeof k.path !== 'string') return null;
   const p = resolve(expandHome(k.path));
   return `${process.platform === 'win32' ? p.toLowerCase() : p}${k.kind === 'envFile' ? `#${k.variable}` : ''}`;
 };
@@ -145,7 +160,7 @@ export const agentConfigSchema = z
     rpc: z.strictObject({ primary: rpcUrl.default(HSK.rpcPrimary), secondary: rpcUrl.default(HSK.rpcSecondary) }).prefault({}),
     guard: address.nullable().default(null),
     anchor: address.nullable().default(null),
-    dataDir: nonEmpty.default('data/live'),
+    dataDir: keyPath.default('data/live'),
     loop: z
       .strictObject({
         // The exchange answers too-fast polling with 429 and then an IP block (418).
@@ -199,9 +214,10 @@ export const agentConfigSchema = z
       .prefault({}),
     tx: z
       .strictObject({
-        // Upper bounds catch a stray extra digit; execute uses about 253k gas at about 500 gwei.
-        gas: raw(21_000n, 10_000_000n).default('400000'),
-        maxFeePerGasCapWei: raw(1n, 10n ** 15n).default('2000000000000'),
+        // Hard ceilings: execute uses about 253k gas, so 2M is a typo; gas costs about 500 gwei, so a cap above
+        // 100,000 gwei protects nothing. Zero confirmations is for the local fork only (LIVE needs at least 1).
+        gas: raw(21_000n, 2_000_000n).default('400000'),
+        maxFeePerGasCapWei: raw(1n, 10n ** 14n).default('2000000000000'),
         confirmations: int(0, 64).default(2),
         timeoutMs: int(1_000, 3_600_000).default(120_000),
       })
@@ -240,7 +256,7 @@ export const agentConfigSchema = z
       .strictObject({
         enabled: z.boolean().default(false),
         endpoint: httpUrl.default('http://127.0.0.1:11434/v1/chat/completions'),
-        model: z.string().min(1).max(200).default('qwen2.5'),
+        model: z.string().min(1).max(200).default('llama3.2'),
         timeoutMs: int(100, 120_000).default(4_000),
       })
       .prefault({}),
@@ -248,6 +264,8 @@ export const agentConfigSchema = z
       .strictObject({ strategy: keySource.default(ephemeral), risk: keySource.default(ephemeral), relayer: keySource.default(ephemeral) })
       .prefault({}),
   })
+  // zod v4 field checks do not abort, so these rules also see values that failed their own checks: each one skips a
+  // value its field has already reported instead of converting it (BigInt('5e6') would throw past CONFIG_INVALID).
   .superRefine((c, ctx) => {
     const issue = (path: string[], message: string) => ctx.addIssue({ code: 'custom', path, message });
     const onchain = c.mode !== 'PAPER_VIRTUAL';
@@ -258,7 +276,8 @@ export const agentConfigSchema = z
       const a = c[k];
       if (a !== null && NOT_A_CONTRACT.has(a)) issue([k], 'must be a deployed contract, not the zero address or the paper placeholder');
     }
-    if (c.guard !== null && c.guard === c.anchor) issue(['anchor'], 'must differ from guard');
+    if (c.guard !== null && c.guard === c.anchor && isAddress(c.guard)) issue(['anchor'], 'must differ from guard');
+    if (c.mode === 'LIVE' && c.tx.confirmations < 1) issue(['tx', 'confirmations'], 'must be at least 1 in LIVE mode');
 
     for (const role of ROLES) {
       if (onchain && c.keys[role].kind === 'ephemeral') issue(['keys', role], `ephemeral keys are allowed only in PAPER_VIRTUAL, not ${c.mode}`);
@@ -270,17 +289,16 @@ export const agentConfigSchema = z
 
     const p = c.paperVirtual.policy;
     if (c.intent.ttlSec > p.maxIntentTtlSec) issue(['intent', 'ttlSec'], `must be <= paperVirtual.policy.maxIntentTtlSec (${p.maxIntentTtlSec})`);
-    if (BigInt(c.gap.minTradeQuoteRaw) > BigInt(c.gap.targetTradeQuoteRaw)) issue(['gap', 'minTradeQuoteRaw'], 'must be <= gap.targetTradeQuoteRaw');
-    if (BigInt(p.maxBuyPerTradeQuoteRaw) > BigInt(p.maxSessionGrossBuyQuoteRaw)) {
+    if (exceeds(c.gap.minTradeQuoteRaw, c.gap.targetTradeQuoteRaw)) issue(['gap', 'minTradeQuoteRaw'], 'must be <= gap.targetTradeQuoteRaw');
+    if (exceeds(p.maxBuyPerTradeQuoteRaw, p.maxSessionGrossBuyQuoteRaw)) {
       issue(['paperVirtual', 'policy', 'maxBuyPerTradeQuoteRaw'], 'must be <= maxSessionGrossBuyQuoteRaw (the guard rejects such a policy)');
     }
-    if (BigInt(c.paperVirtual.startRiskRaw) > BigInt(p.maxRiskInventoryRaw)) {
+    if (exceeds(c.paperVirtual.startRiskRaw, p.maxRiskInventoryRaw)) {
       issue(['paperVirtual', 'startRiskRaw'], 'must be <= policy.maxRiskInventoryRaw (the guard rejects such an allocation)');
     }
 
     const u = parseUrl(c.risk.url);
-    const urlPort = u === null ? null : Number(u.port || 80);
-    if (urlPort !== c.risk.port) issue(['risk', 'url'], `port ${urlPort} does not match risk.port ${c.risk.port}`);
+    if (u !== null && Number(u.port || 80) !== c.risk.port) issue(['risk', 'url'], `port ${u.port || 80} does not match risk.port ${c.risk.port}`);
   });
 
 // Compile-time guard: the schema's output is exactly the pinned AgentConfig shape.
@@ -312,7 +330,9 @@ function readConfigFile(path: string): Record<string, unknown> {
   try {
     json = JSON.parse(text.replace(BOM_PREFIX, ''));
   } catch (err) {
-    throw Error(`CONFIG_INVALID: ${path} is not valid JSON (${(err as Error).message})`);
+    // V8's message can quote the file, which may hold a secret typed into the wrong place: keep only its line number.
+    const line = /\(line (\d+) column \d+\)/.exec(err instanceof Error ? err.message : '')?.[1];
+    throw Error(`CONFIG_INVALID: ${path} is not valid JSON${line === undefined ? '' : ` (line ${line})`}`);
   }
   if (!isPlainObject(json)) throw Error(`CONFIG_INVALID: ${path} must hold a JSON object`);
   return json;

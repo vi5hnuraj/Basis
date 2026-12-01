@@ -1,5 +1,5 @@
 import { createCipheriv, pbkdf2Sync, randomBytes, scryptSync } from 'node:crypto';
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { copyFileSync, linkSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -161,6 +161,26 @@ describe('decryptKeystoreV3', () => {
     for (const c of cases) expect(() => decryptKeystoreV3(c, 'pw'), JSON.stringify(c)?.slice(0, 80)).toThrow(/^KEYSTORE_UNSUPPORTED$/);
   });
 
+  it('refuses hostile work factors up front, without running them', () => {
+    const ks = encryptForTest(VECTOR_KEY, 'pw', FAST);
+    const salt = 'ab'.repeat(32);
+    const scrypt = (n: number, r: number, p: number) => ({ ...ks, crypto: { ...ks.crypto, kdf: 'scrypt', kdfparams: { dklen: 32, n, r, p, salt } } });
+    const pbkdf2 = (c: number, dklen = 32) => ({ ...ks, crypto: { ...ks.crypto, kdf: 'pbkdf2', kdfparams: { c, dklen, prf: 'hmac-sha256', salt } } });
+    const hostile = [
+      scrypt(2 ** 19, 8, 1_024), // under the memory cap, but hours of CPU
+      scrypt(2 ** 18, 33, 1),
+      scrypt(2 ** 18, 8, 17),
+      scrypt(2 ** 20, 8, 1), // N*r*p = 2^23, four times the geth standard
+      scrypt(2 ** 19, 16, 1),
+      pbkdf2(10_000_000, 1_024), // 32 blocks of 10M rounds
+      pbkdf2(10_000_001),
+      pbkdf2(262_144, 64),
+    ];
+    const started = performance.now();
+    for (const h of hostile) expect(() => decryptKeystoreV3(h, 'pw'), JSON.stringify(h.crypto.kdfparams)).toThrow(/^KEYSTORE_UNSUPPORTED$/);
+    expect(performance.now() - started).toBeLessThan(500);
+  });
+
   it('refuses a keystore whose plaintext is not a usable secp256k1 key', () => {
     expect(() => decryptKeystoreV3(encryptForTest(`0x${'00'.repeat(32)}`, 'pw', FAST), 'pw')).toThrow(/^KEYSTORE_UNSUPPORTED$/);
     const n = '0xfffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364141';
@@ -184,11 +204,41 @@ describe('loadAccount', () => {
     expect(r.account.address).toBe(FOUNDRY_ADDRESS);
   });
 
-  it('needs the password env var: KEY_PASSWORD_MISSING names the variable', async () => {
+  it('needs the password env var: KEY_PASSWORD_MISSING points at the config field', async () => {
     for (const e of [{}, { TEST_KS_PASSWORD: '' }]) {
       const err = await errorOf(() => loadAccount('risk', keystoreAt(outsideKeystore()), opts({ env: e })));
-      expect(err.message).toBe('KEY_PASSWORD_MISSING: risk keystore needs its password in env TEST_KS_PASSWORD');
+      expect(err.message).toBe('KEY_PASSWORD_MISSING: risk keystore needs a password: set the env variable named in keys.risk.passwordEnv');
     }
+  });
+
+  it('a password typed into passwordEnv by mistake is not repeated', async () => {
+    const err = await errorOf(() => loadAccount('strategy', keystoreAt(outsideKeystore(), 'Correct_Horse_Battery_9'), opts({ env: {} })));
+    expect(err.message).toMatch(/^KEY_PASSWORD_MISSING: /);
+    expect(`${err.message}${err.stack}`).not.toContain('Correct_Horse');
+  });
+
+  it('a private key pasted into a path or a variable name is hidden in the error', async () => {
+    const bare = generatePrivateKey().slice(2);
+    const missing = await errorOf(() => loadAccount('strategy', keystoreAt(join(tmp, `0x${bare}`)), opts()));
+    expect(missing.message).toMatch(/^KEY_FILE_MISSING: strategy key file not found: .*<hidden: 64\+ hex digits>$/);
+    expect(missing.message).not.toContain(bare.slice(0, 12));
+    const variable = await errorOf(() => loadAccount('risk', { kind: 'envFile', path: tmpFile('A=1\n'), variable: `v${bare}` }, opts()));
+    expect(variable.message).toMatch(/^KEY_VARIABLE_MISSING: /);
+    expect(variable.message).not.toContain(bare.slice(0, 12));
+  });
+
+  it('refuses a hard-linked key file: another name for it could sit inside the repository', async () => {
+    const p = outsideKeystore();
+    linkSync(p, `${p}.second-name`);
+    const err = await errorOf(() => loadAccount('strategy', keystoreAt(p), opts()));
+    expect(err.message).toMatch(/^KEY_FILE_HARDLINKED: strategy key file has 2 hard links/);
+  });
+
+  it('refuses something that is not a regular file', async () => {
+    const dir = join(tmp, `dir-${++files}`);
+    mkdirSync(dir);
+    const err = await errorOf(() => loadAccount('strategy', keystoreAt(dir), opts()));
+    expect(err.message).toMatch(/^KEY_FILE_UNREADABLE: strategy key file is not a regular file: /);
   });
 
   it('a wrong password is KEYSTORE_BAD_PASSWORD with the role and file, never the password', async () => {
