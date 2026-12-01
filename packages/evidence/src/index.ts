@@ -39,7 +39,7 @@ export interface GapEvidenceInput {
   };
   quote: { direction: EdgeDirection; amountInRaw: bigint; poolOutRaw: bigint; quoter: string };
   params: { minNetEdgeBps: number; safetyBufferBps: number; maxQuoteSlippageBps: number; gasUnits: bigint };
-  decision: { action: 'SIGN' | 'REFUSE'; reasonCode: string };
+  decision: { action: 'SIGN' | 'REFUSE' | 'HOLD'; reasonCode: string };
 }
 
 export interface GapEvidenceResult {
@@ -79,7 +79,66 @@ export function canonicalJson(value: unknown): string {
   return c;
 }
 
-export const evidenceHash = (e: GapEvidence): Hex => keccak256(toBytes(canonicalJson(e)));
+export type AgentEventKind =
+  | 'START' | 'HOLD' | 'REFUSED' | 'PAPER_FILL' | 'TX_SENT' | 'TX_MINED' | 'TX_REVERTED' | 'TX_DROPPED'
+  | 'REDUCE_ONLY' | 'STOP' | 'KILL' | 'ANCHOR' | 'OVERLAY' | 'MODE' | 'MODEL' | 'ERROR' | 'SHUTDOWN' | 'SIGNED';
+
+export type JsonValue = string | number | boolean | null | JsonValue[] | { [k: string]: JsonValue };
+
+/** A non-trade event (start, hold, tx lifecycle, anchor, stop...). Same chain as gap records; nothing to recompute. */
+export interface AgentEvent {
+  schema: 'basis-event/1';
+  seq: number;
+  prev: Hex;
+  atMs: number;
+  chainId: number;
+  kind: AgentEventKind;
+  block: { number: string; hash: Hex; timestamp: number } | null;
+  data: { [k: string]: JsonValue };
+}
+
+export type EvidenceRecord = GapEvidence | AgentEvent;
+
+export const recordHash = (r: EvidenceRecord): Hex => keccak256(toBytes(canonicalJson(r)));
+export const evidenceHash = (e: GapEvidence): Hex => recordHash(e);
+
+/** Rejects what canonical JSON would silently drop or mangle (undefined, bigint, NaN, functions, cycles). */
+function assertJsonValue(v: unknown, path: string, seen: Set<object>): void {
+  if (v === null || typeof v === 'string' || typeof v === 'boolean') return;
+  if (typeof v === 'number') {
+    if (!Number.isFinite(v)) throw Error(`EVIDENCE_NOT_CANONICAL: ${path} is not finite`);
+    return;
+  }
+  if (typeof v !== 'object') throw Error(`EVIDENCE_NOT_CANONICAL: ${path} is ${typeof v}`);
+  if (seen.has(v)) throw Error(`EVIDENCE_NOT_CANONICAL: ${path} is circular`);
+  seen.add(v);
+  if (Array.isArray(v)) v.forEach((x, i) => assertJsonValue(x, `${path}[${i}]`, seen));
+  else {
+    const proto = Object.getPrototypeOf(v);
+    if (proto !== Object.prototype && proto !== null) throw Error(`EVIDENCE_NOT_CANONICAL: ${path} is not a plain object`);
+    for (const [k, x] of Object.entries(v)) assertJsonValue(x, `${path}.${k}`, seen);
+  }
+  seen.delete(v);
+}
+
+export function buildEvent(
+  slot: { seq: number; prev: Hex },
+  e: Omit<AgentEvent, 'schema' | 'seq' | 'prev'>,
+): { record: AgentEvent; hash: Hex } {
+  assertJsonValue(e.data, 'data', new Set());
+  assertJsonValue(e.block, 'block', new Set());
+  const record: AgentEvent = {
+    schema: 'basis-event/1',
+    seq: slot.seq,
+    prev: slot.prev,
+    atMs: e.atMs,
+    chainId: e.chainId,
+    kind: e.kind,
+    block: e.block,
+    data: e.data,
+  };
+  return { record, hash: recordHash(record) };
+}
 
 const toResult = (r: EdgeResult): GapEvidenceResult => ({
   impliedOutRaw: r.impliedOutRaw.toString(),
@@ -193,14 +252,14 @@ export type ChainCheck =
  * Checks that records are consecutive and each carries the hash of the one before it. `start` is where the
  * first record must attach: GENESIS and 0 for a complete log, or a hash taken from an on-chain event.
  */
-export function verifyChain(list: GapEvidence[], start: { prev: Hex; seq: number }): ChainCheck {
+export function verifyChain(list: EvidenceRecord[], start: { prev: Hex; seq: number }): ChainCheck {
   let expectedPrev = start.prev;
   let expectedSeq = start.seq;
   for (let i = 0; i < list.length; i++) {
     const e = list[i]!;
     if (e.seq !== expectedSeq) return { ok: false, brokenAt: i, reason: 'SEQ_MISMATCH' };
     if (e.prev !== expectedPrev) return { ok: false, brokenAt: i, reason: 'PREV_MISMATCH' };
-    expectedPrev = evidenceHash(e);
+    expectedPrev = recordHash(e);
     expectedSeq++;
   }
   return { ok: true, head: expectedPrev };
@@ -216,11 +275,16 @@ export interface LogCheck {
 /** Verifies a JSONL evidence log: parses it, checks the chain, and recomputes every edge. */
 export function verifyEvidenceLog(text: string, start?: { prev: Hex; seq: number }): LogCheck {
   const problems: string[] = [];
-  const records: GapEvidence[] = [];
+  const records: EvidenceRecord[] = [];
   text.split(/\r?\n/).forEach((line, i) => {
     if (!line.trim()) return;
     try {
-      records.push(JSON.parse(line) as GapEvidence);
+      const v: unknown = JSON.parse(line);
+      if (typeof v !== 'object' || v === null || Array.isArray(v)) {
+        problems.push(`line ${i + 1}: not a record`);
+        return;
+      }
+      records.push(v as EvidenceRecord);
     } catch {
       problems.push(`line ${i + 1}: not valid JSON`);
     }
@@ -230,10 +294,15 @@ export function verifyEvidenceLog(text: string, start?: { prev: Hex; seq: number
   const chain = verifyChain(records, from);
   if (!chain.ok) problems.push(`record ${chain.brokenAt}: chain broken (${chain.reason})`);
   records.forEach((r, i) => {
+    if (r.schema === 'basis-event/1') return;
+    if (r.schema !== 'basis-gap-evidence/1') {
+      problems.push(`record ${i}: unknown schema ${JSON.stringify((r as { schema?: unknown }).schema)}`);
+      return;
+    }
     const check = recomputeEdge(r);
     if (!check.ok) problems.push(`record ${i}: edge does not recompute (${check.mismatches.join(', ')})`);
   });
 
-  const head = chain.ok ? chain.head : records.length > 0 ? evidenceHash(records[records.length - 1]!) : from.prev;
+  const head = chain.ok ? chain.head : records.length > 0 ? recordHash(records[records.length - 1]!) : from.prev;
   return { ok: problems.length === 0, records: records.length, head, problems };
 }
