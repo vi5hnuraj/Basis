@@ -14,7 +14,7 @@ const LIVE_EXAMPLE_JSON = join(REPO, 'config', 'agent.live.example.json');
 const BOM = String.fromCharCode(0xfeff);
 
 /** The default config's policy hash. If this changes, every session started with the old hash stops matching. */
-const DEFAULT_POLICY_HASH = '0x12ec175a3da12e21d8e9c897ee83dcc291d2e19e0f546126079aad7d7aefef3a';
+const DEFAULT_POLICY_HASH = '0xc4d1491d49d5cf7532a32af15f8212eacc2d81c76bdf6c81645d8a8e25e8df47';
 
 const GUARD = getAddress('0x4ff515761864e7838b0adb8b5b2b8b7a068905dc');
 const ANCHOR = getAddress('0x2c16f75b95cf1390c328ab70e2cee7f4b80bd8f3');
@@ -61,7 +61,7 @@ const DEFAULTS: Omit<AgentConfig, 'dataDir'> = {
   },
   feed: { symbol: 'HSKUSDT', maxBookAgeMs: 60_000, timeoutMs: 3_000 },
   sizing: { depthCapBps: 10_000, persistenceSamples: 2 },
-  risk: { url: 'http://127.0.0.1:8787', port: 8787, maxExchangeDivergenceBps: 30, crossCheckBandBps: 150, requireCrossCheck: true, maxBlockDistance: 3 },
+  risk: { url: 'http://127.0.0.1:8787', port: 8787, maxExchangeDivergenceBps: 30, crossCheckBandBps: 400, requireCrossCheck: true, maxBlockDistance: 3 },
   stop: { drawdownBps: 150, breaches: 2, valuationTimeoutSec: 300 },
   tx: { gas: '400000', maxFeePerGasCapWei: '2000000000000', confirmations: 2, timeoutMs: 120_000 },
   intent: { ttlSec: 30 },
@@ -406,7 +406,7 @@ describe('strategyPolicyHash', () => {
       { ...base, sizing: { ...base.sizing, depthCapBps: 9_999 } },
       { ...base, sizing: { ...base.sizing, persistenceSamples: 3 } },
       { ...base, risk: { ...base.risk, maxExchangeDivergenceBps: 31 } },
-      { ...base, risk: { ...base.risk, crossCheckBandBps: 151 } },
+      { ...base, risk: { ...base.risk, crossCheckBandBps: 401 } },
       { ...base, risk: { ...base.risk, requireCrossCheck: false } },
       { ...base, risk: { ...base.risk, maxBlockDistance: 4 } },
       { ...base, stop: { ...base.stop, drawdownBps: 151 } },
