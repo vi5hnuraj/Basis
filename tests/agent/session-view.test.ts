@@ -114,6 +114,19 @@ describe('applyVirtualFill', () => {
     expect(() => applyVirtualFill(fresh(), buy(1n, 1n, NOW + 6 * 3600 + 1), policy)).toThrow('VIRTUAL_NOT_ACTIVE');
   });
 
+  it('enforces the cooldown for BUY and SELL, from the first trade on', () => {
+    const a = applyVirtualFill(fresh(), buy(1_000_000n, WHSK, NOW), policy);
+    expect(() => applyVirtualFill(a, buy(1_000_000n, WHSK, NOW + 59), policy)).toThrow('VIRTUAL_COOLDOWN');
+    expect(() => applyVirtualFill(a, sell(WHSK / 2n, 1n, NOW + 30), policy)).toThrow('VIRTUAL_COOLDOWN');
+    expect(applyVirtualFill(a, buy(1_000_000n, WHSK, NOW + 60), policy).intentNonce).toBe('2');
+    // lastTradeAt 0 means no trade yet: no cooldown
+    expect(applyVirtualFill(fresh(), buy(1_000_000n, WHSK, NOW), policy).lastTradeAt).toBe(NOW);
+  });
+  it('an exit does not hit the trade cooldown', () => {
+    const v = { ...withVirtualStatus(fresh(), 'REDUCE_ONLY'), riskRaw: WHSK.toString(), lastTradeAt: NOW };
+    expect(applyVirtualFill(v, sell(WHSK, 1n, NOW + 1, true), policy).riskRaw).toBe('0');
+  });
+
   describe('exits', () => {
     const held = () => ({ ...withVirtualStatus(fresh(), 'REDUCE_ONLY'), riskRaw: (2_000n * WHSK).toString() });
     it('are allowed in REDUCE_ONLY under the exit cap, stamp lastExitAt, and ignore the normal sell cap', () => {
@@ -182,6 +195,15 @@ describe('readSessionView, PAPER_VIRTUAL', () => {
     const view = await read(withVirtualStatus(newVirtualSession(cfg, NOW), 'REDUCE_ONLY'));
     expect(view.policy.status).toBe('REDUCE_ONLY');
     expect(view.limits.status).toBe('REDUCE_ONLY');
+  });
+  it('reads an ACTIVE session past validUntil as EXPIRED, like the guard status()', async () => {
+    const v = newVirtualSession(cfg, NOW);
+    const at = await read(v, v.validUntil);
+    expect(at.policy.status).toBe('ACTIVE');
+    const past = await read(v, v.validUntil + 1);
+    expect(past.policy.status).toBe('EXPIRED');
+    expect(past.limits.status).toBe('EXPIRED');
+    expect((await read(withVirtualStatus(v, 'PAUSED'), v.validUntil + 1)).policy.status).toBe('PAUSED');
   });
   it('needs a session', async () => {
     await expect(read(null)).rejects.toThrow('VIRTUAL_SESSION_MISSING');
