@@ -1,0 +1,102 @@
+/* Below the fold: the decision tape, the limits panel and the evidence card. Every rule sits under .gt-root, so the global
+   button, heading, table, th and td rules in styles.css (still loaded on this page) cannot reach these elements. Colours are
+   the tokens from live.css; the pairs used here (dim, ink, info, warn on the panel colours) all clear 4.5:1. */
+
+/* ---------- Decision tape ---------- */
+.gt-root .gt-tape-wrap{min-width:0}
+/* The tape sits beside the chat, so the viewport says little about the room its table has. It answers to the width of its own
+   card instead (the @container rule below). Inline-size containment also keeps a wide table from stretching the page. */
+.gt-root .gt-tape{container-name:gt-tape;container-type:inline-size}
+.gt-root .gt-tape .gt-card-head{margin-bottom:var(--gt-s-2)}
+.gt-root .gt-tape-note{margin-bottom:var(--gt-s-3)}
+.gt-root .gt-tape-empty{padding:var(--gt-s-4) 0;font-size:13px;color:var(--gt-dim)}
+.gt-root .gt-tape-more{display:flex;justify-content:center;margin-top:var(--gt-s-3)}
+
+/* Filter chips. aria-pressed carries the state for assistive technology; the accent fill and the dark label text carry it
+   visually, and differ in lightness as well as hue. The :hover rules restate the state because base button:hover wins otherwise. */
+.gt-root .gt-filters{display:flex;flex-wrap:wrap;gap:6px}
+.gt-root .gt-filter{min-height:28px;padding:2px 12px;border:1px solid var(--gt-line);border-radius:999px;background:var(--gt-panel-2);color:var(--gt-ink);font:inherit;font-size:12px;font-weight:600;line-height:1.4;cursor:pointer;transition:none}
+.gt-root .gt-filter:hover:not(:disabled){border-color:var(--gt-dim);background:var(--gt-line)}
+.gt-root .gt-filter[aria-pressed="true"],
+.gt-root .gt-filter[aria-pressed="true"]:hover:not(:disabled){border-color:var(--gt-accent);background:var(--gt-accent);color:var(--gt-on-accent)}
+/* Windows High Contrast drops author fills, which would leave pressed and idle chips identical. */
+@media (forced-colors:active){
+  .gt-root .gt-filter[aria-pressed="true"],
+  .gt-root .gt-filter[aria-pressed="true"]:hover:not(:disabled){forced-color-adjust:none;border-color:Highlight;background:Highlight;color:HighlightText}
+}
+
+/* The table. Rows are about 36px: a 22px chip plus 6px of padding above and below. The negative margin lines the text up
+   with the card's own padding while the row highlight reaches into it. */
+.gt-root .gt-tape-table{width:calc(100% + 20px);margin:0 -10px;border-collapse:collapse;font-size:13px;line-height:1.4}
+.gt-root .gt-tape-table th,.gt-root .gt-tape-table td{padding:6px 10px;border:0;border-bottom:1px solid var(--gt-line-soft);text-align:left;vertical-align:middle;font-size:inherit;font-weight:400;letter-spacing:0;text-transform:none;color:var(--gt-ink)}
+.gt-root .gt-tape-table thead th{padding-top:2px;padding-bottom:6px;border-bottom-color:var(--gt-line);font-size:11px;font-weight:650;letter-spacing:.06em;text-transform:uppercase;color:var(--gt-dim);white-space:nowrap}
+.gt-root .gt-tape-table tbody tr:last-child th,.gt-root .gt-tape-table tbody tr:last-child td{border-bottom:0}
+/* width:1% with no-wrap shrinks a column to its content, which leaves the rest of the width to the reason. Only the header
+   cells carry it: in a table the first row sets the column widths, and the stacked layout hides that row. */
+.gt-root .gt-tape-table .gt-tape-fit{width:1%}
+.gt-root .gt-tape-table .gt-tape-seq,.gt-root .gt-tape-table .gt-tape-time,.gt-root .gt-tape-table .gt-tape-kind,.gt-root .gt-tape-table .gt-tape-evidence,.gt-root .gt-tape-table .gt-tape-tx{white-space:nowrap}
+.gt-root .gt-tape-table .gt-tape-seq{color:var(--gt-dim)}
+.gt-root .gt-tape-table .gt-tape-reason{min-width:10em;overflow-wrap:anywhere}
+.gt-root .gt-tape-table .gt-tape-detail{margin-left:6px;font-size:12px;color:var(--gt-dim)}
+.gt-root .gt-tape-table code{font-family:var(--gt-mono);font-size:12px;color:var(--gt-dim)}
+@media (hover:hover){
+  .gt-root .gt-tape-table tbody tr:hover{background:var(--gt-panel-2)}
+}
+
+/* Narrow card: each row stacks into three lines (seq, time and decision; reason; evidence and transaction) so nothing is
+   dropped and nothing scrolls sideways. Wrapping flex rows, not a grid, so the transaction drops to its own line instead of
+   colliding with the evidence when the card is very narrow. `order` only moves the reason up between the two; the
+   transaction link stays last in both the visual and the reading order. The header row stays for screen readers, hidden. */
+@container gt-tape (max-width:760px){
+  .gt-root .gt-tape-table{display:block;width:100%;margin:0}
+  .gt-root .gt-tape-table tbody{display:block}
+  .gt-root .gt-tape-table thead{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap}
+  .gt-root .gt-tape-table tbody tr{display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px;padding:8px 0;border-bottom:1px solid var(--gt-line-soft)}
+  .gt-root .gt-tape-table tbody tr:last-child{border-bottom:0}
+  .gt-root .gt-tape-table tbody th,.gt-root .gt-tape-table tbody td{padding:0;border:0}
+  .gt-root .gt-tape-table .gt-tape-kind{margin-left:auto}
+  .gt-root .gt-tape-table .gt-tape-reason{order:1;flex:1 0 100%;min-width:0}
+  .gt-root .gt-tape-table .gt-tape-evidence{order:2}
+  .gt-root .gt-tape-table .gt-tape-tx{order:2;margin-left:auto}
+  /* A row with no transaction has nothing to put here; the dash stays in the markup for the desktop table only. */
+  .gt-root .gt-tape-table .gt-tape-tx--none{display:none}
+  .gt-root .gt-tape-table .gt-tape-evidence::before,.gt-root .gt-tape-table .gt-tape-tx::before{margin-right:6px;font-size:11px;color:var(--gt-dim)}
+  .gt-root .gt-tape-table .gt-tape-evidence::before{content:"evidence"}
+  .gt-root .gt-tape-table .gt-tape-tx::before{content:"tx"}
+}
+@media (pointer:coarse){
+  .gt-root .gt-filter{min-height:44px}
+}
+
+/* ---------- Limits ---------- */
+.gt-root .gt-limits-chips{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:6px}
+.gt-root .gt-limits-table{width:100%;border-collapse:collapse;font-size:13px;line-height:1.4}
+.gt-root .gt-limits-table th,.gt-root .gt-limits-table td{padding:6px 12px 6px 0;border:0;border-bottom:1px solid var(--gt-line-soft);text-align:left;vertical-align:top;font-size:inherit;font-weight:400;letter-spacing:0;text-transform:none;color:var(--gt-ink)}
+.gt-root .gt-limits-table th:last-child,.gt-root .gt-limits-table td:last-child{padding-right:0}
+.gt-root .gt-limits-table thead th{padding-top:2px;border-bottom-color:var(--gt-line);font-size:11px;font-weight:650;letter-spacing:.06em;text-transform:uppercase;color:var(--gt-dim)}
+.gt-root .gt-limits-table tbody th{color:var(--gt-dim)}
+.gt-root .gt-limits-table tbody tr:last-child th,.gt-root .gt-limits-table tbody tr:last-child td{border-bottom:0}
+/* "25.00 USDT" must not break between the number and the unit: the label column wraps instead, and the tighter tag may wrap
+   below the effective value. */
+.gt-root .gt-limits-table .gt-limits-base{color:var(--gt-dim);white-space:nowrap}
+.gt-root .gt-limits-value{white-space:nowrap}
+.gt-root .gt-limits-overlay{display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px;margin:var(--gt-s-3) 0 var(--gt-s-4);font-size:12px}
+.gt-root .gt-limits-label,.gt-root .gt-limits-table .gt-limits-caption{font-size:11px;font-weight:650;letter-spacing:.08em;text-transform:uppercase;color:var(--gt-dim)}
+.gt-root .gt-limits-overlay-chips{display:flex;flex-wrap:wrap;gap:6px}
+.gt-root .gt-limits-table .gt-limits-caption{caption-side:top;padding:0 0 var(--gt-s-1);text-align:left}
+.gt-root .gt-limits-note{margin-top:var(--gt-s-3)}
+
+/* ---------- Evidence ---------- */
+.gt-root .gt-evidence-list{display:grid;gap:var(--gt-s-3);margin:0 0 var(--gt-s-3)}
+.gt-root .gt-evidence-item{display:grid;gap:2px;min-width:0}
+.gt-root .gt-evidence-label{font-size:11px;font-weight:650;letter-spacing:.08em;text-transform:uppercase;color:var(--gt-dim)}
+.gt-root .gt-evidence-item dd{min-width:0}
+.gt-root .gt-evidence-count{font-size:20px;font-weight:650;line-height:1.2}
+.gt-root .gt-evidence code{font-family:var(--gt-mono);font-size:12px;color:var(--gt-dim)}
+/* The head is shown whole and wraps anywhere, so it never widens the card. Balancing keeps the two lines even instead of
+   leaving one stray character on the second (a browser without text-wrap keeps the plain wrap). */
+.gt-root .gt-evidence .gt-evidence-head{display:block;font-size:12px;line-height:1.5;color:var(--gt-ink);overflow-wrap:anywhere;word-break:break-all;text-wrap:balance}
+.gt-root .gt-evidence-line{display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px;font-size:13px}
+.gt-root .gt-evidence-line + .gt-evidence-line{margin-top:var(--gt-s-1)}
+.gt-root .gt-evidence-contract{margin-bottom:var(--gt-s-2);font-size:13px;overflow-wrap:anywhere}
+.gt-root .gt-evidence-verify{margin-bottom:var(--gt-s-3);font-size:13px}
