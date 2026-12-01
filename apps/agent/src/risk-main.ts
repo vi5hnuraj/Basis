@@ -1,4 +1,4 @@
-import { access } from 'node:fs/promises';
+import { access, stat } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { makePublicClient } from '../../../packages/chain/src/client.js';
@@ -7,7 +7,17 @@ import { EvidenceLog } from '../../../packages/evidence/src/log.js';
 import { ExchangeFeed } from '../../../packages/exchange/src/feed.js';
 import { parseOverlay } from '../../../packages/shared/src/overlay.js';
 import { loadConfig } from './config.js';
-import { KEEPER_INTERVAL_MS, KeeperTickError, keeperStateFrom, keeperTick, updateRiskPersist, type KeeperDeps, type KeeperState } from './keeper.js';
+import {
+  KEEPER_INTERVAL_MS,
+  KeeperTickError,
+  keeperStateFrom,
+  keeperTick,
+  readRiskFile,
+  updateRiskFile,
+  updateRiskPersist,
+  type KeeperDeps,
+  type KeeperState,
+} from './keeper.js';
 import { assertSignerMatches, loadAccount } from './keys.js';
 import { buildRiskApp, type RiskDeps } from './risk-service.js';
 import { livePaths, readJson, strategyPersistSchema } from './state.js';
@@ -57,7 +67,7 @@ async function main(): Promise<void> {
 
   const paths = livePaths(cfg.dataDir);
   // Creates risk.json when missing; a corrupt one stops the start (state is never silently reset).
-  const persisted = await updateRiskPersist(paths.risk, (p) => p);
+  const persisted = await updateRiskFile(paths.risk, (f) => f);
   const journal = await EvidenceLog.open(paths.riskJournal);
   await journal.appendEvent({
     atMs: Date.now(),
@@ -67,13 +77,25 @@ async function main(): Promise<void> {
     data: { role: 'risk', mode: cfg.mode, riskSigner: account.address, keys: origin === 'ephemeral' ? 'EPHEMERAL' : 'CONFIGURED', guard: cfg.guard, port: cfg.risk.port },
   });
 
+  // overlay.json, read-only: a file that does not parse throws (the signer then refuses GAP and DEMO; the keeper uses the base).
+  const readOverlay = async () => {
+    const raw = await readJson<unknown>(paths.overlay);
+    return raw === null ? null : parseOverlay(raw);
+  };
   const deps: RiskDeps = {
     cfg,
     account,
     client,
     feed: new ExchangeFeed({ symbol: cfg.feed.symbol, maxBookAgeMs: cfg.feed.maxBookAgeMs, timeoutMs: cfg.feed.timeoutMs }),
     readVirtual: async () => (await readJson(paths.agent, strategyPersistSchema))?.virtual ?? null,
-    files: { killed: () => exists(paths.kill), demoAuthorized: () => exists(paths.demo) },
+    files: { killed: () => exists(paths.kill), demoAuthorized: () => exists(paths.demo), readOverlay },
+    demo: {
+      fileMtimeMs: async () => (await stat(paths.demo).catch(() => null))?.mtimeMs ?? null,
+      lastSignedMtimeMs: async () => (await readRiskFile(paths.risk))?.extra.demoSignedMtimeMs ?? null,
+      markSigned: async (mtimeMs) => {
+        await updateRiskFile(paths.risk, (f) => ({ ...f, extra: { ...f.extra, demoSignedMtimeMs: mtimeMs } }));
+      },
+    },
     nowMs: Date.now,
     journal,
   };
@@ -105,13 +127,7 @@ async function main(): Promise<void> {
     account,
     client,
     broadcast,
-    files: {
-      killed: () => exists(paths.kill),
-      readOverlay: async () => {
-        const raw = await readJson<unknown>(paths.overlay);
-        return raw === null ? null : parseOverlay(raw);
-      },
-    },
+    files: { killed: () => exists(paths.kill), readOverlay },
     nowMs: Date.now,
     journal,
   };

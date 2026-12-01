@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import type { LocalAccount } from 'viem';
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
 import { loadConfig, strategyPolicyHash, type AgentConfig } from '../../apps/agent/src/config.js';
 import { DEMO_MAX_QUOTE_RAW, buildRiskApp, handleSign, type RiskDeps, type SignRequest, type SignResponse } from '../../apps/agent/src/risk-service.js';
@@ -7,6 +8,8 @@ import type { VirtualSession } from '../../apps/agent/src/state.js';
 import { PAPER_GUARD, intentDigest, intentFromJson, recoverIntentSigner } from '../../packages/chain/src/intent.js';
 import { HSK } from '../../packages/chain/src/pool.js';
 import { GENESIS, recomputeEdge, recordHash, type AgentEvent } from '../../packages/evidence/src/index.js';
+import type { EvidenceLog } from '../../packages/evidence/src/log.js';
+import type { Overlay } from '../../packages/shared/src/live.js';
 import { evaluateEdge } from '../../packages/strategy/src/edge.js';
 import {
   ANCHOR,
@@ -44,7 +47,18 @@ afterEach(async () => {
   await t.cleanup();
 });
 
-function setup(o: { cfg?: AgentConfig; chain?: FakeChain; feed?: FakeFeed; virtual?: VirtualSession | null; killed?: boolean; demo?: boolean } = {}) {
+interface SetupOptions {
+  cfg?: AgentConfig;
+  chain?: FakeChain;
+  feed?: FakeFeed;
+  virtual?: VirtualSession | null;
+  killed?: boolean;
+  demo?: boolean;
+  /** What overlay.json holds; an Error makes it unreadable. */
+  overlay?: Overlay | Error | null;
+}
+
+function setup(o: SetupOptions = {}) {
   const cfg = o.cfg ?? paperCfg;
   const chain = o.chain ?? new FakeChain();
   const feed = o.feed ?? new FakeFeed(feedOk(feedSample({ bid: BID, ask: ASK })));
@@ -55,7 +69,14 @@ function setup(o: { cfg?: AgentConfig; chain?: FakeChain; feed?: FakeFeed; virtu
     client: chain.client(),
     feed,
     readVirtual: async () => virtual,
-    files: { killed: async () => o.killed ?? false, demoAuthorized: async () => o.demo ?? false },
+    files: {
+      killed: async () => o.killed ?? false,
+      demoAuthorized: async () => o.demo ?? false,
+      readOverlay: async () => {
+        if (o.overlay instanceof Error) throw o.overlay;
+        return o.overlay ?? null;
+      },
+    },
     nowMs: () => NOW_MS,
     journal: t.journal,
   };
@@ -98,6 +119,29 @@ function expectRefuseRecord(r: SignResponse & { ok: false }, reason: string) {
   expect(recordHash(r.evidence!)).toBe(r.evidenceHash);
   expect(recomputeEdge(r.evidence!)).toEqual({ ok: true, mismatches: [] });
 }
+
+// ---- market and session fixtures ----
+
+/** The pool pays 0.0825 for WHSK the exchange asks 0.0812 for; buying on the pool (0.0830) has no edge. */
+function richPool() {
+  const chain = new FakeChain();
+  chain.buyPriceWad = wad('0.0830');
+  chain.sellPriceWad = wad('0.0825');
+  chain.poolPriceWad = wad('0.0815');
+  return chain;
+}
+/** The pool sits about 12 bps under the bid: no organic edge after gas and the buffer. */
+function quiet() {
+  const chain = new FakeChain();
+  chain.buyPriceWad = wad('0.0809');
+  return chain;
+}
+const holding = (whsk: bigint): VirtualSession => ({ ...newVirtualSession(paperCfg, NOW_SEC - 3600), riskRaw: (whsk * E18).toString() });
+const held = (status: VirtualSession['status']): VirtualSession => ({ ...withVirtualStatus(newVirtualSession(paperCfg, NOW_SEC - 3600), status), riskRaw: (300n * E18).toString() });
+const exitReq = (chain: FakeChain, over: Partial<SignRequest> = {}) => request(chain, { kind: 'EXIT', direction: 'SELL', amountInRaw: (300n * E18).toString(), ...over });
+const demoReq = (chain: FakeChain, over: Partial<SignRequest> = {}) => request(chain, { kind: 'DEMO', amountInRaw: DEMO_MAX_QUOTE_RAW.toString(), ...over });
+/** An overlay for the virtual session's policy version '1'. */
+const overlayOf = (o: Partial<Overlay>): Overlay => ({ policyVersion: '1', preset: null, updatedAtMs: NOW_MS, source: 'console', ...o });
 
 describe('handleSign: a GAP trade in PAPER_VIRTUAL', () => {
   it('signs a BUY with a positive edge: the record recomputes, the hashes agree, the signature recovers to the risk key', async () => {
@@ -179,16 +223,6 @@ describe('handleSign: a GAP trade in PAPER_VIRTUAL', () => {
   });
 
   describe('SELL', () => {
-    // The pool pays 0.0825 for WHSK the exchange asks 0.0812 for; buying on the pool (0.0830) has no edge.
-    const richPool = () => {
-      const chain = new FakeChain();
-      chain.buyPriceWad = wad('0.0830');
-      chain.sellPriceWad = wad('0.0825');
-      chain.poolPriceWad = wad('0.0815');
-      return chain;
-    };
-    const holding = (whsk: bigint) => ({ ...newVirtualSession(paperCfg, NOW_SEC - 3600), riskRaw: (whsk * E18).toString() });
-
     it('signs a SELL of held WHSK with direction 1', async () => {
       const chain = richPool();
       const { deps } = setup({ chain, virtual: holding(300n) });
@@ -271,6 +305,18 @@ describe('handleSign: refusals, in the order of the checks', () => {
     ok(await handleSign(request(chain), deps));
   });
 
+  it('BLOCK_HASH_MISMATCH when block N changes after the block check, before the end of the reads (a reorg): no record', async () => {
+    const { chain, feed, deps } = setup();
+    let readsOfN = 0;
+    chain.onBlockRead = (n) => {
+      if (n === BLOCK_N && ++readsOfN === 2) chain.blockHashes.set(BLOCK_N, hash32('77'));
+    };
+    expect(await handleSign(request(chain), deps)).toEqual({ ok: false, reason: 'BLOCK_HASH_MISMATCH', ...NO_EVIDENCE });
+    expect(readsOfN).toBe(2);
+    expect(feed.calls).toBe(1); // the reads happened; their record is not built
+    expect(journal().at(-1)).toMatchObject({ kind: 'REFUSED', data: { reason: 'BLOCK_HASH_MISMATCH', evidenceHash: null } });
+  });
+
   it('VIRTUAL_SESSION_MISSING when the strategy has no virtual session yet', async () => {
     const { chain, deps } = setup({ virtual: null });
     expect(await handleSign(request(chain), deps)).toEqual({ ok: false, reason: 'VIRTUAL_SESSION_MISSING', ...NO_EVIDENCE });
@@ -296,6 +342,32 @@ describe('handleSign: refusals, in the order of the checks', () => {
     expect(no(await handleSign(request(b.chain), b.deps)).reason).toBe('DEPTH_EXCEEDED');
   });
 
+  it('DEPTH_EXCEEDED when the SELL is larger than the ask quantity times depthCapBps', async () => {
+    const shallow = () => new FakeFeed(feedOk(feedSample({ bid: BID, ask: ASK, askQty: '500' })));
+    const sell = (chain: FakeChain) => request(chain, { direction: 'SELL', amountInRaw: (300n * E18).toString() });
+    // 500 HSK of ask; with depthCapBps 5000 only 250 of it may be used for a 300 WHSK SELL.
+    const half: AgentConfig = { ...paperCfg, sizing: { ...paperCfg.sizing, depthCapBps: 5_000 } };
+    const capped = setup({ cfg: half, chain: richPool(), feed: shallow(), virtual: holding(300n) });
+    const r = no(await handleSign(sell(capped.chain), capped.deps));
+    expect(r.reason).toBe('DEPTH_EXCEEDED');
+    expectRefuseRecord(r, 'DEPTH_EXCEEDED');
+    // The whole quantity (depthCapBps 10000) fits it.
+    const full = setup({ chain: richPool(), feed: shallow(), virtual: holding(300n) });
+    ok(await handleSign(sell(full.chain), full.deps));
+  });
+
+  it('TOO_SMALL when the request itself is under minTradeQuoteRaw: a BUY by its amount, a SELL by what the pool pays', async () => {
+    expect(paperCfg.gap.minTradeQuoteRaw).toBe('5000000');
+    const buy = setup();
+    const r = no(await handleSign(request(buy.chain, { amountInRaw: '4999999' }), buy.deps));
+    expect(r.reason).toBe('TOO_SMALL');
+    expectRefuseRecord(r, 'TOO_SMALL');
+    // 50 WHSK at 0.0825 is 4.125 USDT.
+    const chain = richPool();
+    const sell = setup({ chain, virtual: holding(300n) });
+    expect(no(await handleSign(request(chain, { direction: 'SELL', amountInRaw: (50n * E18).toString() }), sell.deps)).reason).toBe('TOO_SMALL');
+  });
+
   it('EXCHANGE_MOVED when its own book is more than maxExchangeDivergenceBps from the strategy’s', async () => {
     const { chain, deps } = setup();
     const stale = { bidWad: wad('0.0800').toString(), askWad: wad('0.0802').toString(), fetchedAtMs: NOW_MS - 900 };
@@ -305,12 +377,17 @@ describe('handleSign: refusals, in the order of the checks', () => {
   });
 
   it('EXCHANGE_OFF_REFERENCE when the book mid is outside crossCheckBandBps of the pool marginal price', async () => {
+    // The band is set here, not taken from the default: mid 0.0811 is 265 bps above a pool at 0.0790.
+    const banded: AgentConfig = { ...paperCfg, risk: { ...paperCfg.risk, crossCheckBandBps: 150 } };
     const chain = new FakeChain();
-    chain.poolPriceWad = wad('0.0790'); // mid 0.0811 is 265 bps above it, band 150
-    const { deps } = setup({ chain });
+    chain.poolPriceWad = wad('0.0790');
+    const { deps } = setup({ cfg: banded, chain });
     const r = no(await handleSign(request(chain), deps));
     expect(r.reason).toBe('EXCHANGE_OFF_REFERENCE');
     expectRefuseRecord(r, 'EXCHANGE_OFF_REFERENCE');
+    // A band of 300 bps admits the same book.
+    const wide = setup({ cfg: { ...paperCfg, risk: { ...paperCfg.risk, crossCheckBandBps: 300 } }, chain });
+    ok(await handleSign(request(chain), wide.deps));
   });
 
   it('REFERENCE_QUOTE_MISMATCH when its own quote at N differs from the reference by one unit', async () => {
@@ -324,8 +401,7 @@ describe('handleSign: refusals, in the order of the checks', () => {
   });
 
   it('EDGE_BELOW_MINIMUM when its own numbers show no edge; the record says so', async () => {
-    const chain = new FakeChain();
-    chain.buyPriceWad = wad('0.0809'); // about 12 bps under the bid: less than gas, buffer and minimum
+    const chain = quiet();
     const { deps } = setup({ chain });
     const r = no(await handleSign(request(chain), deps));
     expect(r.reason).toBe('EDGE_BELOW_MINIMUM');
@@ -348,13 +424,49 @@ describe('handleSign: refusals, in the order of the checks', () => {
   });
 });
 
-describe('handleSign: EXIT', () => {
-  const held = (status: VirtualSession['status']) => ({ ...withVirtualStatus(newVirtualSession(paperCfg, NOW_SEC - 3600), status), riskRaw: (300n * E18).toString() });
-  const exit = (chain: FakeChain, over: Partial<SignRequest> = {}) => request(chain, { kind: 'EXIT', direction: 'SELL', amountInRaw: (300n * E18).toString(), ...over });
+describe('handleSign: refusals after the signature exists', () => {
+  it('RISK_JOURNAL_FAILED: when the journal rejects the SIGNED event the answer is a refusal with a REFUSE record, never the signature', async () => {
+    const { chain, deps } = setup();
+    // The journal refuses SIGNED events only, so the refusal that follows is still journaled.
+    const failing = new Proxy(t.journal, {
+      get(target, prop) {
+        if (prop === 'appendEvent') {
+          return (e: Parameters<EvidenceLog['appendEvent']>[0]) => (e.kind === 'SIGNED' ? Promise.reject(Error('EIO: no space left on device')) : target.appendEvent(e));
+        }
+        const v: unknown = Reflect.get(target, prop, target);
+        return typeof v === 'function' ? v.bind(target) : v;
+      },
+    });
+    const res = await handleSign(request(chain), { ...deps, journal: failing });
+    const r = no(res);
+    expect(r.reason).toBe('RISK_JOURNAL_FAILED');
+    expectRefuseRecord(r, 'RISK_JOURNAL_FAILED');
+    expect(res).not.toHaveProperty('riskSignature');
+    expect(res).not.toHaveProperty('intent');
+    expect(journal().map((e) => [e.kind, e.data.reason, e.data.detail])).toEqual([['REFUSED', 'RISK_JOURNAL_FAILED', 'EIO: no space left on device']]);
+  });
 
+  it('INTENT_INVALID: a signer that throws gets a refusal with a REFUSE record, and no signature', async () => {
+    const { chain, deps } = setup();
+    const broken: LocalAccount = {
+      ...account,
+      signTypedData: async () => {
+        throw Error('signer unavailable');
+      },
+    };
+    const res = await handleSign(request(chain), { ...deps, account: broken });
+    const r = no(res);
+    expect(r.reason).toBe('INTENT_INVALID');
+    expectRefuseRecord(r, 'INTENT_INVALID');
+    expect(res).not.toHaveProperty('riskSignature');
+    expect(journal().at(-1)).toMatchObject({ kind: 'REFUSED', data: { reason: 'INTENT_INVALID', detail: 'signer unavailable' } });
+  });
+});
+
+describe('handleSign: EXIT', () => {
   it('signs a SELL in a REDUCE_ONLY session, even with the KILL file, at the exit floor', async () => {
     const { chain, deps } = setup({ virtual: held('REDUCE_ONLY'), killed: true });
-    const req = exit(chain);
+    const req = exitReq(chain);
     const r = ok(await handleSign(req, deps));
     const intent = intentFromJson(r.intent);
     expect(intent).toMatchObject({ direction: 1, amountInRaw: 300n * E18 });
@@ -366,27 +478,19 @@ describe('handleSign: EXIT', () => {
 
   it('refuses an exit that is not a SELL, outside an exit session, above the holding, or against another quote', async () => {
     const reduce = setup({ virtual: held('REDUCE_ONLY') });
-    expect(no(await handleSign(exit(reduce.chain, { direction: 'BUY', amountInRaw: '5000000' }), reduce.deps)).reason).toBe('EXIT_MUST_SELL');
-    expect(no(await handleSign(exit(reduce.chain, { amountInRaw: (301n * E18).toString() }), reduce.deps)).reason).toBe('EXIT_EXCEEDS_LIMITS');
-    expect(no(await handleSign(exit(reduce.chain, { referenceAmountOutRaw: '1' }), reduce.deps)).reason).toBe('REFERENCE_QUOTE_MISMATCH');
+    expect(no(await handleSign(exitReq(reduce.chain, { direction: 'BUY', amountInRaw: '5000000' }), reduce.deps)).reason).toBe('EXIT_MUST_SELL');
+    expect(no(await handleSign(exitReq(reduce.chain, { amountInRaw: (301n * E18).toString() }), reduce.deps)).reason).toBe('EXIT_EXCEEDS_LIMITS');
+    expect(no(await handleSign(exitReq(reduce.chain, { referenceAmountOutRaw: '1' }), reduce.deps)).reason).toBe('REFERENCE_QUOTE_MISMATCH');
     const active = setup({ virtual: held('ACTIVE') });
-    expect(no(await handleSign(exit(active.chain), active.deps)).reason).toBe('EXIT_NOT_ALLOWED');
+    expect(no(await handleSign(exitReq(active.chain), active.deps)).reason).toBe('EXIT_NOT_ALLOWED');
   });
 });
 
 describe('handleSign: DEMO', () => {
-  // The pool sits about 12 bps under the bid: no organic edge after gas and the buffer.
-  const quiet = () => {
-    const chain = new FakeChain();
-    chain.buyPriceWad = wad('0.0809');
-    return chain;
-  };
-  const demo = (chain: FakeChain, over: Partial<SignRequest> = {}) => request(chain, { kind: 'DEMO', amountInRaw: DEMO_MAX_QUOTE_RAW.toString(), ...over });
-
   it('signs a 5 USDT BUY at the guard floor when the owner asked for one and there is no organic edge', async () => {
     const chain = quiet();
     const { deps } = setup({ chain, demo: true });
-    const req = demo(chain);
+    const req = demoReq(chain);
     const r = ok(await handleSign(req, deps));
     expect(r.evidence.decision).toEqual({ action: 'SIGN', reasonCode: 'DEMO_TRADE' });
     expect(intentFromJson(r.intent).amountOutMinimumRaw).toBe((BigInt(req.referenceAmountOutRaw) * 9_900n) / 10_000n);
@@ -396,13 +500,139 @@ describe('handleSign: DEMO', () => {
 
   it('is refused without the DEMO_TRADE file, as a SELL, above 5 USDT, or while an organic trade exists', async () => {
     const off = setup({ chain: quiet() });
-    expect(no(await handleSign(demo(off.chain), off.deps)).reason).toBe('DEMO_NOT_AUTHORIZED');
+    expect(no(await handleSign(demoReq(off.chain), off.deps)).reason).toBe('DEMO_NOT_AUTHORIZED');
     const on = setup({ chain: quiet(), demo: true });
-    expect(no(await handleSign(demo(on.chain, { direction: 'SELL', amountInRaw: (50n * E18).toString() }), on.deps)).reason).toBe('DEMO_BUY_ONLY');
-    expect(no(await handleSign(demo(on.chain, { amountInRaw: '5000001' }), on.deps)).reason).toBe('DEMO_TOO_LARGE');
+    expect(no(await handleSign(demoReq(on.chain, { direction: 'SELL', amountInRaw: (50n * E18).toString() }), on.deps)).reason).toBe('DEMO_BUY_ONLY');
+    expect(no(await handleSign(demoReq(on.chain, { amountInRaw: '5000001' }), on.deps)).reason).toBe('DEMO_TOO_LARGE');
     // The default pool (0.0799) has a real edge: a demo never replaces it.
     const edge = setup({ demo: true });
-    expect(no(await handleSign(demo(edge.chain), edge.deps)).reason).toBe('DEMO_ORGANIC_TRADE_AVAILABLE');
+    expect(no(await handleSign(demoReq(edge.chain), edge.deps)).reason).toBe('DEMO_ORGANIC_TRADE_AVAILABLE');
+  });
+
+  it('DEMO_ALREADY_SIGNED: one signed demo per DEMO_TRADE file (its mtime is remembered); a new file allows one more', async () => {
+    const chain = quiet();
+    const { deps } = setup({ chain, demo: true });
+    const ledger: { file: number | null; last: number | null } = { file: 1_000.5, last: null };
+    deps.demo = {
+      fileMtimeMs: async () => ledger.file,
+      lastSignedMtimeMs: async () => ledger.last,
+      markSigned: async (ms) => {
+        ledger.last = ms;
+      },
+    };
+    ok(await handleSign(demoReq(chain), deps));
+    expect(ledger.last).toBe(1_000.5);
+    expect(no(await handleSign(demoReq(chain), deps)).reason).toBe('DEMO_ALREADY_SIGNED');
+    ledger.file = 2_000; // the owner wrote a new DEMO_TRADE file
+    ok(await handleSign(demoReq(chain), deps));
+    expect(ledger.last).toBe(2_000);
+    // A file that vanished between the two looks is no authorization.
+    ledger.file = null;
+    expect(no(await handleSign(demoReq(chain), deps)).reason).toBe('DEMO_NOT_AUTHORIZED');
+  });
+
+  it('RISK_STATE_FAILED: a demo that cannot be recorded as signed is refused, so it can never be signed twice', async () => {
+    const chain = quiet();
+    const { deps } = setup({ chain, demo: true });
+    deps.demo = {
+      fileMtimeMs: async () => 1_000,
+      lastSignedMtimeMs: async () => null,
+      markSigned: async () => {
+        throw Error('STATE_INVALID: risk.json');
+      },
+    };
+    const res = await handleSign(demoReq(chain), deps);
+    expect(no(res).reason).toBe('RISK_STATE_FAILED');
+    expect(res).not.toHaveProperty('riskSignature');
+    expect(journal().map((e) => e.kind)).toEqual(['REFUSED']);
+  });
+});
+
+describe('handleSign: the owner overlay binds the checker too', () => {
+  it('PAUSED_BY_OWNER refuses GAP and DEMO; an EXIT is never held back', async () => {
+    const paused = overlayOf({ paused: true });
+    const gap = setup({ overlay: paused });
+    const r = no(await handleSign(request(gap.chain), gap.deps));
+    expect(r.reason).toBe('PAUSED_BY_OWNER');
+    expectRefuseRecord(r, 'PAUSED_BY_OWNER');
+    const demo = setup({ chain: quiet(), demo: true, overlay: paused });
+    expect(no(await handleSign(demoReq(demo.chain), demo.deps)).reason).toBe('PAUSED_BY_OWNER');
+    const exit = setup({ virtual: held('REDUCE_ONLY'), overlay: paused });
+    ok(await handleSign(exitReq(exit.chain), exit.deps));
+  });
+
+  it('BUYS_DISABLED refuses a BUY (GAP or DEMO); a SELL still goes', async () => {
+    const noBuys = overlayOf({ buysEnabled: false });
+    const gap = setup({ overlay: noBuys });
+    expect(no(await handleSign(request(gap.chain), gap.deps)).reason).toBe('BUYS_DISABLED');
+    const demo = setup({ chain: quiet(), demo: true, overlay: noBuys });
+    expect(no(await handleSign(demoReq(demo.chain), demo.deps)).reason).toBe('BUYS_DISABLED');
+    const chain = richPool();
+    const sell = setup({ chain, virtual: holding(300n), overlay: noBuys });
+    ok(await handleSign(request(chain, { direction: 'SELL', amountInRaw: (300n * E18).toString() }), sell.deps));
+  });
+
+  it('OVERLAY_SIZE_EXCEEDED for a BUY above the overlay trade size; one at the size is signed', async () => {
+    const small = overlayOf({ tradeSizeQuoteRaw: '10000000' });
+    const { chain, deps } = setup({ overlay: small });
+    const r = no(await handleSign(request(chain), deps));
+    expect(r.reason).toBe('OVERLAY_SIZE_EXCEEDED');
+    expectRefuseRecord(r, 'OVERLAY_SIZE_EXCEEDED');
+    ok(await handleSign(request(chain, { amountInRaw: '10000000' }), deps));
+  });
+
+  it('EDGE_BELOW_MINIMUM under the overlay minimum (the record carries it and recomputes); a stricter minimum also raises the floor', async () => {
+    // The fixture's net edge is about 127 bps.
+    const strict = setup({ overlay: overlayOf({ minNetEdgeBps: 200 }) });
+    const r = no(await handleSign(request(strict.chain), strict.deps));
+    expect(r.reason).toBe('EDGE_BELOW_MINIMUM');
+    expectRefuseRecord(r, 'EDGE_BELOW_MINIMUM');
+    expect(r.evidence).toMatchObject({ params: { minNetEdgeBps: 200 }, result: { action: 'HOLD', reason: 'EDGE_BELOW_MINIMUM' } });
+
+    const { chain, deps } = setup({ overlay: overlayOf({ minNetEdgeBps: 100 }) });
+    const req = request(chain);
+    const s = ok(await handleSign(req, deps));
+    const edgeAt = (minNetEdgeBps: number) =>
+      evaluateEdge({
+        direction: 'BUY',
+        amountInRaw: 25_000_000n,
+        poolOutRaw: BigInt(req.referenceAmountOutRaw),
+        exchange: { bidWad: wad(BID), askWad: wad(ASK) },
+        gasPriceWei: chain.gasPriceWei,
+        params: { minNetEdgeBps, safetyBufferBps: paperCfg.gap.safetyBufferBps, maxQuoteSlippageBps: 100 },
+      }).minOutRaw!;
+    expect(BigInt(s.intent.amountOutMinimumRaw)).toBe(edgeAt(100));
+    expect(edgeAt(100) > edgeAt(paperCfg.gap.minNetEdgeBps)).toBe(true);
+    expect(s.evidence.params.minNetEdgeBps).toBe(100);
+    expect(recomputeEdge(s.evidence).ok).toBe(true);
+  });
+
+  it('OVERLAY_INVALID when overlay.json cannot be read: GAP and DEMO refused, an EXIT still signed', async () => {
+    const unreadable = Error('STATE_CORRUPT: overlay.json is not valid JSON');
+    const gap = setup({ overlay: unreadable });
+    const r = no(await handleSign(request(gap.chain), gap.deps));
+    expect(r.reason).toBe('OVERLAY_INVALID');
+    expectRefuseRecord(r, 'OVERLAY_INVALID');
+    const demo = setup({ chain: quiet(), demo: true, overlay: unreadable });
+    expect(no(await handleSign(demoReq(demo.chain), demo.deps)).reason).toBe('OVERLAY_INVALID');
+    const exit = setup({ virtual: held('REDUCE_ONLY'), overlay: unreadable });
+    ok(await handleSign(exitReq(exit.chain), exit.deps));
+  });
+
+  it('ignores an overlay made for another policy version', async () => {
+    const { chain, deps } = setup({ overlay: overlayOf({ policyVersion: '9', paused: true, buysEnabled: false }) });
+    ok(await handleSign(request(chain), deps));
+  });
+
+  it('the overlay cooldown and inventory cap bind too', async () => {
+    const recent = { ...newVirtualSession(paperCfg, NOW_SEC - 7200), lastTradeAt: NOW_SEC - 3600 };
+    const calm = setup({ virtual: recent }); // the policy's 60 s cooldown is long over
+    ok(await handleSign(request(calm.chain), calm.deps));
+    const slow = setup({ virtual: recent, overlay: overlayOf({ cooldownSec: 7200 }) });
+    expect(no(await handleSign(request(slow.chain), slow.deps)).reason).toBe('COOLDOWN');
+    // 100 WHSK of room: 25 USDT buys about 313 WHSK, so only about 8 USDT would fit.
+    const capped = setup({ overlay: overlayOf({ inventoryCapRaw: (100n * E18).toString() }) });
+    expect(no(await handleSign(request(capped.chain), capped.deps)).reason).toBe('CANDIDATE_EXCEEDS_LIMITS');
   });
 });
 
@@ -434,11 +664,11 @@ describe('handleSign: the journal', () => {
 });
 
 describe('handleSign: on-chain modes', () => {
-  function onchain(mode: 'LIVE' | 'PAPER_ONCHAIN', guard: Partial<Parameters<typeof guardValues>[0]> = {}) {
+  function onchain(mode: 'LIVE' | 'PAPER_ONCHAIN', guard: Partial<Parameters<typeof guardValues>[0]> = {}, overlay?: Overlay) {
     const cfg: AgentConfig = { ...paperCfg, mode, guard: GUARD, anchor: ANCHOR };
     const chain = new FakeChain();
     chain.guard = guardValues({ riskSigner: account.address, policyHash: strategyPolicyHash(cfg), ...guard });
-    return setup({ cfg, chain, virtual: null });
+    return setup({ cfg, chain, virtual: null, overlay });
   }
 
   it('LIVE: deadline = quoteObservedAt + min(cfg.intent.ttlSec, policy maxIntentTtlSec); session fields are the guard’s', async () => {
@@ -475,6 +705,13 @@ describe('handleSign: on-chain modes', () => {
   it('a GAP request is refused once the guard is in REDUCE_ONLY', async () => {
     const { chain, deps } = onchain('LIVE', { status: 2 });
     expect(no(await handleSign(request(chain, { mode: 'LIVE' }), deps)).reason).toBe('SESSION_NOT_ACTIVE');
+  });
+
+  it("the overlay counts only for the guard's own policy version", async () => {
+    const mine = onchain('LIVE', {}, { ...overlayOf({ paused: true }), policyVersion: '2' });
+    expect(no(await handleSign(request(mine.chain, { mode: 'LIVE' }), mine.deps)).reason).toBe('PAUSED_BY_OWNER');
+    const stale = onchain('LIVE', {}, { ...overlayOf({ paused: true }), policyVersion: '1' });
+    ok(await handleSign(request(stale.chain, { mode: 'LIVE' }), stale.deps));
   });
 });
 
