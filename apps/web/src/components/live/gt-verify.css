@@ -1,0 +1,98 @@
+/* The Verify page: a centred column of cards. Every selector sits under .gt-root, so nothing reaches the sandbox console.
+   Status is always carried by a word. The marks and the colours repeat it and are never the only signal. */
+
+.gt-root .gt-verify{display:grid;gap:var(--gt-s-4);max-width:880px;margin:0 auto;padding:var(--gt-s-5) var(--gt-s-5) var(--gt-s-6)}
+
+.gt-root .gt-verify-head{display:grid;gap:var(--gt-s-3);justify-items:start}
+.gt-root .gt-verify-back{padding:var(--gt-s-1) 0;font-size:13px;font-weight:600}
+.gt-root .gt-verify-h1{font-size:28px;font-weight:700;line-height:1.2;letter-spacing:-.01em;color:var(--gt-ink)}
+.gt-root .gt-verify-lede{max-width:68ch;font-size:15px;line-height:1.6;color:var(--gt-dim)}
+
+.gt-root .gt-verify-card{display:grid;gap:var(--gt-s-4)}
+.gt-root .gt-verify-card>.gt-card-head{margin-bottom:0}
+/* The shared tag never wraps; the example tag is a whole sentence and must on a phone. */
+.gt-root .gt-verify-card .gt-tag{white-space:normal}
+.gt-root .gt-verify-log{display:grid;gap:var(--gt-s-4)}
+.gt-root .gt-verify-source{font-size:13px;color:var(--gt-dim)}
+.gt-root .gt-verify-empty{color:var(--gt-ink)}
+
+/* No log yet, and the example the page can build by itself. */
+.gt-root .gt-verify-none-title{font-weight:700;color:var(--gt-ink)}
+.gt-root .gt-verify-offer{display:grid;gap:var(--gt-s-2);justify-items:start}
+
+/* The result banner. The words ALL CHECKS PASS and VERIFICATION FAILED carry the meaning; the tone repeats it. */
+.gt-root .gt-verify-result{display:grid;gap:var(--gt-s-1);padding:var(--gt-s-3) var(--gt-s-4);border:1px solid var(--gt-line);border-radius:var(--gt-r-sm)}
+.gt-root .gt-verify-result--good{background:var(--gt-good-bg);border-color:var(--gt-good-line)}
+.gt-root .gt-verify-result--bad{background:var(--gt-bad-bg);border-color:var(--gt-bad-line)}
+.gt-root .gt-verify-result-title{font-size:18px;font-weight:750;line-height:1.3;letter-spacing:.06em}
+.gt-root .gt-verify-result--good .gt-verify-result-title{color:var(--gt-good)}
+.gt-root .gt-verify-result--bad .gt-verify-result-title{color:var(--gt-bad)}
+.gt-root .gt-verify-result-sub{font-size:13px;color:var(--gt-ink)}
+
+/* Facts: the summary of the log and the last anchor. */
+.gt-root .gt-verify-summary{display:grid;gap:var(--gt-s-3)}
+.gt-root .gt-verify-facts{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:var(--gt-s-3) var(--gt-s-4)}
+.gt-root .gt-verify-fact{display:grid;gap:var(--gt-s-1);align-content:start;min-width:0}
+.gt-root .gt-verify-fact dt{font-size:11px;font-weight:650;letter-spacing:.08em;text-transform:uppercase;color:var(--gt-dim)}
+.gt-root .gt-verify-fact dd{min-width:0;color:var(--gt-ink)}
+.gt-root .gt-verify-fact dd .gt-note{margin-top:var(--gt-s-2)}
+.gt-root .gt-verify-count{font-size:20px;font-weight:650}
+
+/* A hash is long and must stay whole: it wraps anywhere and one click selects all of it. */
+.gt-root .gt-verify-hash{display:block;padding:var(--gt-s-2) var(--gt-s-3);border:1px solid var(--gt-line);border-radius:var(--gt-r-sm);background:var(--gt-panel-2);font-family:var(--gt-mono);font-size:13px;line-height:1.5;color:var(--gt-ink);overflow-wrap:anywhere;word-break:break-all;user-select:all}
+.gt-root .gt-verify-code{font-family:var(--gt-mono);font-size:13px;color:var(--gt-ink);overflow-wrap:anywhere}
+
+/* The checks, one row each: the word on the left, what was checked and what was found on the right. */
+.gt-root .gt-verify-sub{margin-bottom:var(--gt-s-2);font-size:12px;font-weight:650;line-height:1.3;letter-spacing:.08em;text-transform:uppercase;color:var(--gt-dim)}
+.gt-root .gt-verify-checks{display:grid;border:1px solid var(--gt-line);border-radius:var(--gt-r-sm);overflow:hidden}
+.gt-root .gt-verify-check{display:grid;grid-template-columns:124px minmax(0,1fr);gap:var(--gt-s-3);align-items:start;padding:var(--gt-s-3);background:var(--gt-panel)}
+.gt-root .gt-verify-check+.gt-verify-check{border-top:1px solid var(--gt-line-soft)}
+.gt-root .gt-verify-check--fail{background:var(--gt-bad-bg)}
+.gt-root .gt-verify-status{justify-self:start}
+.gt-root .gt-verify-check-body{min-width:0}
+.gt-root .gt-verify-check-label{font-weight:600;color:var(--gt-ink)}
+.gt-root .gt-verify-check-detail{margin-top:2px;font-size:13px;color:var(--gt-dim);overflow-wrap:anywhere}
+
+.gt-root .gt-verify-problems{display:grid;gap:var(--gt-s-2)}
+.gt-root .gt-verify-problems li{padding:var(--gt-s-2) var(--gt-s-3);border:1px solid var(--gt-bad-line);border-radius:var(--gt-r-sm);background:var(--gt-bad-bg)}
+.gt-root .gt-verify-problems code{font-family:var(--gt-mono);font-size:12px;line-height:1.5;color:var(--gt-bad);overflow-wrap:anywhere}
+.gt-root .gt-verify-problems .gt-verify-problems-more{border-style:dashed;font-size:12px;color:var(--gt-dim)}
+
+/* The tamper switch: a real checkbox with role switch, drawn as a track and a knob. The word beside it says on or off. */
+.gt-root .gt-verify-controls{display:flex;flex-wrap:wrap;align-items:flex-start;justify-content:space-between;gap:var(--gt-s-3) var(--gt-s-5);padding-top:var(--gt-s-4);border-top:1px solid var(--gt-line-soft)}
+.gt-root .gt-verify-switch-block{display:grid;gap:var(--gt-s-2);max-width:46ch}
+.gt-root .gt-verify-switch-row{display:inline-flex;align-items:center;gap:var(--gt-s-3);min-height:32px;font-weight:600;cursor:pointer}
+.gt-root .gt-verify-switch{appearance:none;-webkit-appearance:none;position:relative;flex:none;width:44px;height:24px;margin:0;border:2px solid var(--gt-dim);border-radius:999px;background:var(--gt-panel-2);cursor:pointer}
+.gt-root .gt-verify-switch::before{content:'';position:absolute;top:2px;left:2px;width:16px;height:16px;border-radius:50%;background:var(--gt-dim);transition:transform .15s,background .15s}
+.gt-root .gt-verify-switch:checked{border-color:var(--gt-warn);background:var(--gt-warn)}
+.gt-root .gt-verify-switch:checked::before{transform:translateX(20px);background:var(--gt-bg)}
+.gt-root .gt-verify-switch-state{min-width:2ch;font-size:12px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--gt-dim)}
+.gt-root .gt-verify-actions{display:flex;flex-wrap:wrap;align-items:center;gap:var(--gt-s-2) var(--gt-s-3)}
+.gt-root .gt-btn[aria-disabled='true']{opacity:.5;cursor:progress}
+
+.gt-root .gt-verify-tamper{padding:var(--gt-s-3);border:1px solid var(--gt-bad-line);border-radius:var(--gt-r-sm);background:var(--gt-bad-bg);font-size:13px;color:var(--gt-ink)}
+.gt-root .gt-verify-tamper strong{color:var(--gt-bad)}
+.gt-root .gt-verify-tamper--missed{border-color:var(--gt-warn-line);background:var(--gt-warn-bg)}
+
+/* The box that says what this page cannot show. */
+.gt-root .gt-verify-limits{display:grid;gap:var(--gt-s-2);background:var(--gt-warn-bg);border-color:var(--gt-warn-line)}
+.gt-root .gt-verify-limits .gt-title{color:var(--gt-warn)}
+.gt-root .gt-verify-limits p{max-width:68ch;line-height:1.6;color:var(--gt-ink)}
+
+@media(max-width:700px){
+  .gt-root .gt-verify{padding:var(--gt-s-4) var(--gt-s-3) var(--gt-s-5)}
+  .gt-root .gt-verify-h1{font-size:24px}
+}
+@media(max-width:560px){
+  .gt-root .gt-verify-check{grid-template-columns:minmax(0,1fr);gap:var(--gt-s-2)}
+}
+@media(pointer:coarse){
+  .gt-root .gt-verify-back{display:inline-flex;align-items:center;min-height:44px}
+  .gt-root .gt-verify-switch-row{min-height:44px}
+}
+/* Forced colours drop background colours, so the knob and the on state are drawn from system colours. */
+@media(forced-colors:active){
+  .gt-root .gt-verify-switch::before{background:ButtonText}
+  .gt-root .gt-verify-switch:checked{border-color:Highlight;background:Highlight}
+  .gt-root .gt-verify-switch:checked::before{background:HighlightText}
+}
