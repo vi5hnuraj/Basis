@@ -45,6 +45,24 @@ describe('createApp with a live source', () => {
     expect(closed).toBe(true);
   });
 
+  it('mounts the chat next to the live routes and answers without a model', async () => {
+    const app = createApp({ live: fakeSource(() => {}), chat: { model: null, allowWrites: false } });
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/chat',
+      headers: { origin: 'http://localhost:3100', 'content-type': 'application/json' },
+      payload: { messages: [{ role: 'user', content: "What's my position?" }] },
+    });
+    expect(res.statusCode).toBe(200);
+    const body = res.json();
+    expect(body.fallback).toBe(true);
+    expect(body.model).toBeNull();
+    expect(typeof body.reply).toBe('string');
+    const confirm = await app.inject({ method: 'POST', url: '/api/live/actions/nope/confirm', headers: { origin: 'http://localhost:3100', 'content-type': 'application/json' }, payload: {} });
+    expect(confirm.statusCode).toBe(403);
+    await app.close();
+  });
+
   it('has no live routes without a source', async () => {
     const app = createApp();
     const res = await app.inject({ method: 'GET', url: '/api/live' });
