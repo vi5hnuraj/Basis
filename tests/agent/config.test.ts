@@ -361,11 +361,12 @@ describe('cross-field rules', () => {
     expect(invalid({ risk: { url: 'https://127.0.0.1:8787' } })).toContain('risk.url');
   });
 
-  it('tx ceilings: gas at most 2,000,000 and a fee cap at most 100,000 gwei', () => {
-    expect(load({ tx: { gas: '2000000', maxFeePerGasCapWei: '100000000000000' } }).tx).toMatchObject({ gas: '2000000', maxFeePerGasCapWei: '100000000000000' });
-    expect(invalid({ tx: { gas: '4000000' } })).toContain('tx.gas'); // the default with one digit too many
+  it('tx ceilings: gas at most 2,000,000 and a fee cap at most 10,000 gwei, so one stray digit on a default is refused', () => {
+    expect(load({ tx: { gas: '2000000', maxFeePerGasCapWei: '10000000000000' } }).tx).toMatchObject({ gas: '2000000', maxFeePerGasCapWei: '10000000000000' });
+    expect(invalid({ tx: { gas: '4000000' } })).toContain('tx.gas'); // the 400,000 default with one digit too many
     expect(invalid({ tx: { gas: '2000001' } })).toContain('tx.gas');
-    expect(invalid({ tx: { maxFeePerGasCapWei: '100000000000001' } })).toContain('tx.maxFeePerGasCapWei');
+    expect(invalid({ tx: { maxFeePerGasCapWei: '20000000000000' } })).toContain('tx.maxFeePerGasCapWei'); // the 2,000 gwei default x10
+    expect(invalid({ tx: { maxFeePerGasCapWei: '10000000000001' } })).toContain('tx.maxFeePerGasCapWei');
   });
 
   it('LIVE needs at least one confirmation; the paper modes may use 0 (the local fork mines on demand)', () => {
