@@ -55,7 +55,7 @@
       "grossBps": 13,
       "gasBps": 5,
       "netBps": 8,
-      "thresholdBps": 15,
+      "thresholdBps": 10,
       "action": "HOLD",
       "reason": "EDGE_BELOW_MINIMUM"
     },
@@ -67,7 +67,7 @@
       "grossBps": -100,
       "gasBps": 5,
       "netBps": -105,
-      "thresholdBps": 15,
+      "thresholdBps": 10,
       "action": "HOLD",
       "reason": "EDGE_BELOW_MINIMUM"
     }

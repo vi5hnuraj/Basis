@@ -216,12 +216,12 @@ describe('EdgeMeter', () => {
   it('shows the BUY edge as the agent compared it, with the bar it has to clear', () => {
     const html = meter(buy, 'BUY');
     expect(html).toContain('BUY on the pool');
-    expect(html).toContain('net +8 bps, needs 15 · HOLD');
+    expect(html).toContain('net +8 bps, needs 10 · HOLD');
     expect(html).toContain('role="meter"');
     expect(html).toContain('aria-valuemin="0"');
-    expect(html).toContain('aria-valuemax="15"');
+    expect(html).toContain('aria-valuemax="10"');
     expect(html).toContain('aria-valuenow="8"');
-    expect(html).toContain('aria-valuetext="net +8 bps, needs 15 · HOLD"');
+    expect(html).toContain('aria-valuetext="net +8 bps, needs 10 · HOLD"');
     expect(html).toContain('width:53.3%');
     expect(html).toContain('gt-edge-fill--near');
     expect(html).toContain('edge below minimum');
@@ -238,7 +238,7 @@ describe('EdgeMeter', () => {
   it('shows the SELL edge in the other units', () => {
     const html = meter(sell, 'SELL');
     expect(html).toContain('SELL on the pool');
-    expect(html).toContain(`net ${MINUS}105 bps, needs 15 · HOLD`);
+    expect(html).toContain(`net ${MINUS}105 bps, needs 10 · HOLD`);
     expect(html).toContain('aria-valuenow="0"');
     expect(html).toContain('width:0%');
     expect(html).toContain('gt-edge-fill--hold');
@@ -250,8 +250,8 @@ describe('EdgeMeter', () => {
 
   it('fills the bar and clamps the reading at the threshold once the edge clears it', () => {
     const html = meter({ ...buy, netBps: 21, action: 'TRADE', reason: 'EDGE_CLEARS_THRESHOLD' }, 'BUY');
-    expect(html).toContain('net +21 bps, needs 15 · TRADE');
-    expect(html).toContain('aria-valuenow="15"');
+    expect(html).toContain('net +21 bps, needs 10 · TRADE');
+    expect(html).toContain('aria-valuenow="10"');
     expect(html).toContain('width:100%');
     expect(html).toContain('gt-edge-fill--go');
     expect(html).toContain('gt-chip--good');
@@ -260,7 +260,7 @@ describe('EdgeMeter', () => {
 
   it('keeps a held edge above the threshold amber, with the reason that held it', () => {
     const html = meter({ ...buy, netBps: 20, action: 'HOLD', reason: 'COOLDOWN' }, 'BUY');
-    expect(html).toContain('net +20 bps, needs 15 · HOLD');
+    expect(html).toContain('net +20 bps, needs 10 · HOLD');
     expect(html).toContain('gt-edge-fill--near');
     expect(html).toContain('cooldown');
   });
