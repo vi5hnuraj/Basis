@@ -143,8 +143,9 @@ const SAME_KIND = new Set(['REDUCE_ONLY', 'STOP', 'KILL', 'ANCHOR', 'START', 'SH
  * everything else (TX_SENT, SIGNED, OVERLAY, MODE, MODEL, ERROR) -> null.
  * Fill-type rows point at the SIGN record (evidenceSeq / evidenceHash) when the event carries them.
  */
-export function toLiveDecision(record: EvidenceRecord, hash: Hex, paper: boolean): LiveDecision | null {
+export function toLiveDecision(record: EvidenceRecord, hash: Hex, modePaper: boolean): LiveDecision | null {
   if (record.schema === 'basis-gap-evidence/1') {
+    const paper = modePaper;
     const action = record.decision.action;
     if (action === 'SIGN') return null;
     return row(
@@ -158,6 +159,8 @@ export function toLiveDecision(record: EvidenceRecord, hash: Hex, paper: boolean
   }
 
   const d = record.data;
+  // The event's own flag wins (a real anchor commit in PAPER_ONCHAIN is not paper); a mined or reverted tx never is.
+  const paper = record.kind === 'TX_MINED' || record.kind === 'TX_REVERTED' ? false : typeof d.paper === 'boolean' ? d.paper : modePaper;
   const reasonOf = (fallback: string) => str(d.reason) ?? str(d.reasonCode) ?? fallback;
   const base = (kind: DecisionKind, reason: string): LiveDecision => ({ seq: record.seq, hash, atMs: record.atMs, kind, reason, paper });
 
