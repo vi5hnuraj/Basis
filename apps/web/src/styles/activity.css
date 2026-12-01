@@ -1,0 +1,78 @@
+/* Grouped activity feed. Pulled into styles.css with @import, so it relies on that file's tokens.
+   It is imported before the base rules: selectors that must beat them carry a parent class. */
+
+/* Header: title left, filters and export right. When they no longer fit beside the title they wrap
+   under it, and .panel-head's space-between then starts them at the left edge. */
+.feed-head{flex-wrap:wrap;row-gap:var(--s-2)}
+.feed-tools{display:flex;align-items:center;flex-wrap:wrap;gap:var(--s-2) var(--s-3)}
+.feed-filters{display:flex;flex-wrap:wrap;gap:var(--s-1)}
+.feed-tools button{min-height:28px;padding:2px var(--s-3);font-size:var(--fs-sm)}
+/* Same highlight as .tabs; the hover rule restates it because base button:hover would otherwise win. */
+.feed-filters button[aria-pressed=true],
+.feed-filters button[aria-pressed=true]:hover:not(:disabled){background:#e9efda;border-color:#cdd8b0}
+
+/* List: one 36px row per entry, columns time | chip | text | button. */
+.feed-panel .feed-body{padding-top:var(--s-2);padding-bottom:var(--s-3)}
+.feed{list-style:none;margin:0;padding:0}
+.feed-row{
+  display:grid;
+  grid-template-columns:max-content minmax(88px,max-content) minmax(0,1fr) auto;
+  align-items:center;
+  gap:var(--s-3);
+  min-height:36px;
+  padding:var(--s-1) 0;
+  border-bottom:1px solid var(--line-soft);
+}
+.feed-row:last-child{border-bottom:0}
+/* Where subgrid exists the rows share the list's columns, so the text lines up whatever the chip says
+   (POLICY CONFIRMED is much wider than HOLD). Elsewhere each row sizes its own columns, as above. */
+@supports (grid-template-columns:subgrid){
+  .feed{display:grid;grid-template-columns:max-content max-content minmax(0,1fr) auto;column-gap:var(--s-3)}
+  .feed-row{grid-template-columns:subgrid;grid-column:1/-1}
+}
+.feed-row>time{font-size:var(--fs-sm);color:var(--muted);font-variant-numeric:tabular-nums;white-space:nowrap}
+.feed-text{min-width:0;font-size:var(--fs-md);overflow-wrap:anywhere}
+.feed-row>button{min-height:26px;padding:2px var(--s-2);font-size:var(--fs-xs)}
+
+/* Chips. Text on background: neutral 6.7:1, ok 6.9:1, bad 7.3:1. The transparent border keeps the
+   shape visible in forced-colors mode, where backgrounds are dropped. */
+.feed-chip{
+  justify-self:start;
+  padding:1px var(--s-2);
+  border:1px solid transparent;
+  border-radius:var(--r-sm);
+  background:var(--neutral-soft);
+  color:var(--neutral-ink);
+  font-size:var(--fs-xs);
+  font-weight:700;
+  letter-spacing:.4px;
+  line-height:1.5;
+  white-space:nowrap;
+}
+.feed-chip.ok{background:var(--accent-soft);color:var(--accent-ink)}
+.feed-chip.bad{background:var(--danger-soft);color:var(--danger-ink);border-color:var(--danger-line)}
+
+/* Show more / fewer, and the note shown when the list is cut at 200 rows. */
+.feed-more{display:flex;align-items:center;flex-wrap:wrap;gap:var(--s-2) var(--s-3);padding-top:var(--s-2)}
+.feed-more button{min-height:28px;padding:2px var(--s-3);font-size:var(--fs-sm)}
+.feed-more .helper{margin-top:0}
+
+/* The compact buttons above would otherwise undo the base rule that enlarges touch targets. */
+@media(pointer:coarse){
+  .feed-tools button,.feed-row>button,.feed-more button{min-height:44px}
+}
+
+/* Phones: each row becomes two lines, the time, chip and button over the text. */
+@media(max-width:520px){
+  .feed{display:block}
+  .feed-row{
+    grid-template-columns:auto minmax(0,1fr) auto;
+    grid-template-areas:"time chip button" "text text text";
+    gap:2px var(--s-2);
+    padding:var(--s-2) 0;
+  }
+  .feed-row>time{grid-area:time}
+  .feed-chip{grid-area:chip}
+  .feed-text{grid-area:text}
+  .feed-row>button{grid-area:button;justify-self:end}
+}

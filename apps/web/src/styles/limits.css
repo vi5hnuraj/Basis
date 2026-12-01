@@ -1,0 +1,85 @@
+/* Trading limits card: a compact limit list and the inline policy editor.
+   Pulled into styles.css with @import, so it is read before the base rules: selectors that must
+   beat them carry a parent class. The card is an inline-size container, so its parent has to give
+   it a definite width (a block or grid cell). Layout follows the card's width, not the viewport,
+   because the card can sit in the wide column or in the 320px side column. */
+.limits-card{container-name:limits;container-type:inline-size}
+
+/* Header: when the badge and Change limits do not fit beside the title they drop under it,
+   so the title never wraps in the 320px column. */
+.limits-card .limits-head{flex-wrap:wrap;row-gap:var(--s-2)}
+.limits-head-actions{display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:var(--s-2)}
+.limits-head-actions button{min-height:28px;padding:2px var(--s-3);font-size:var(--fs-sm)}
+
+/* List: label left, value right, about 30px per row. One column until the card is wide. */
+.limits-list{
+  display:grid;
+  grid-template-columns:minmax(0,1fr);
+  column-gap:var(--s-5);
+  margin:0;
+}
+.limits-item{
+  display:flex;
+  flex-wrap:wrap;
+  align-items:center;
+  justify-content:space-between;
+  gap:0 var(--s-3);
+  min-height:30px;
+  padding:var(--s-1) 0;
+  border-bottom:1px solid var(--line-soft);
+}
+.limits-item dt{color:var(--muted);font-size:var(--fs-sm)}
+.limits-item dd{margin:0;font-size:var(--fs-md);font-weight:550;font-variant-numeric:tabular-nums;text-align:right}
+.limits-more{margin-top:var(--s-3)}
+.limits-more summary{padding:var(--s-1) 0}
+.limits-more .row{min-height:30px;padding:var(--s-1) 0}
+
+/* Editor: sits above the list so the form is the first thing under the header. */
+.limits-editor{
+  margin-bottom:var(--s-4);
+  padding:var(--s-3);
+  background:var(--surface-alt);
+  border:1px solid var(--line-soft);
+  border-radius:var(--r-md);
+}
+.limits-editor .tabs{max-width:360px}
+.limits-editor details{margin-bottom:var(--s-3)}
+.limits-editor input:disabled,
+.limits-editor textarea:disabled{opacity:.6;cursor:not-allowed}
+
+/* Guided fields. A changed field gets a tint, a darker border and a "Changed from" line, so the
+   mark does not rely on colour alone. An invalid field gets a danger border and its message. */
+.limits-field{margin-bottom:var(--s-3)}
+.limits-field .field{margin-bottom:0}
+.limits-field-note,
+.limits-field-error{margin-top:var(--s-1);font-size:var(--fs-xs);line-height:1.4}
+.limits-field-note{color:var(--accent-ink)}
+.limits-field-error{color:var(--danger-ink)}
+.limits-changed .field input{border-color:var(--focus);background:var(--accent-soft)}
+.limits-field .field input[aria-invalid=true]{border-color:var(--danger-ink);background:var(--danger-soft)}
+
+/* Secondary actions share a row and stretch to fill it while the card is narrow. */
+.limits-actions{display:flex;flex-wrap:wrap;gap:var(--s-2);margin-top:var(--s-3)}
+.limits-actions button{flex:1 1 auto}
+
+/* Narrow card (the side column, a phone): the four inputs stack. */
+@container limits (max-width:399px){
+  .limits-editor .two-fields{grid-template-columns:minmax(0,1fr)}
+}
+
+/* Wide card: two columns of limits, a content-sized Preview button, secondary buttons that do not stretch. */
+@container limits (min-width:560px){
+  .limits-list{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .limits-editor .limits-submit{width:auto;min-width:240px}
+  .limits-actions button{flex:0 0 auto}
+}
+
+/* Wider still: the four inputs in one row. */
+@container limits (min-width:720px){
+  .limits-editor .two-fields{grid-template-columns:repeat(4,minmax(0,1fr))}
+}
+
+/* The compact header button would otherwise undo the base rule that enlarges touch targets. */
+@media(pointer:coarse){
+  .limits-head-actions button{min-height:44px}
+}
