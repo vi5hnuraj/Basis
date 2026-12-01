@@ -1,0 +1,72 @@
+{
+  "mode": "LIVE",
+  "chainId": 177,
+  "rpc": {
+    "primary": "https://mainnet.hsk.xyz",
+    "secondary": "https://hashkey.drpc.org"
+  },
+  "guard": "REPLACE_WITH_DEPLOYED_GUARD_ADDRESS",
+  "anchor": "REPLACE_WITH_DEPLOYED_ANCHOR_ADDRESS",
+  "dataDir": "data/live",
+  "loop": {
+    "intervalMs": 10000,
+    "blockLag": 1,
+    "maxClockSkewSec": 5,
+    "maxBlockAgeSec": 30
+  },
+  "gap": {
+    "minNetEdgeBps": 10,
+    "safetyBufferBps": 5,
+    "targetTradeQuoteRaw": "25000000",
+    "minTradeQuoteRaw": "5000000",
+    "maxExchangeAgeSec": 15,
+    "maxExchangeSpreadBps": 40,
+    "riskEnabled": true
+  },
+  "feed": {
+    "symbol": "HSKUSDT",
+    "maxBookAgeMs": 60000,
+    "timeoutMs": 3000
+  },
+  "sizing": {
+    "depthCapBps": 10000,
+    "persistenceSamples": 2
+  },
+  "risk": {
+    "url": "http://127.0.0.1:8787",
+    "port": 8787,
+    "maxExchangeDivergenceBps": 30,
+    "crossCheckBandBps": 150,
+    "requireCrossCheck": true,
+    "maxBlockDistance": 3
+  },
+  "stop": {
+    "drawdownBps": 150,
+    "breaches": 2,
+    "valuationTimeoutSec": 300
+  },
+  "tx": {
+    "gas": "400000",
+    "maxFeePerGasCapWei": "2000000000000",
+    "confirmations": 2,
+    "timeoutMs": 120000
+  },
+  "intent": {
+    "ttlSec": 30
+  },
+  "anchoring": {
+    "everyRecords": 60,
+    "onTrade": true
+  },
+  "model": {
+    "enabled": false,
+    "endpoint": "http://127.0.0.1:11434/v1/chat/completions",
+    "model": "qwen2.5",
+    "timeoutMs": 4000
+  },
+  "keys": {
+    "strategy": { "kind": "keystore", "path": "~/.foundry/keystores/basis-strategy", "passwordEnv": "BASIS_STRATEGY_PASSWORD" },
+    "risk": { "kind": "keystore", "path": "~/.foundry/keystores/basis-risk", "passwordEnv": "BASIS_RISK_PASSWORD" },
+    "relayer": { "kind": "keystore", "path": "~/.foundry/keystores/basis-relayer", "passwordEnv": "BASIS_RELAYER_PASSWORD" }
+  }
+}
