@@ -4,7 +4,7 @@ import path from 'node:path';
 import { readFileSync } from 'node:fs';
 import Fastify from 'fastify';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { type ObserverDeps, type ObserverSample } from '../../apps/server/live-source.js';
+import { defaultLiveDir, type ObserverDeps, type ObserverSample } from '../../apps/server/live-source.js';
 import { registerLiveRoutes } from '../../apps/server/live-routes.js';
 import type { LiveState, Overlay } from '../../packages/shared/src/live.js';
 
@@ -199,5 +199,45 @@ describe('live source and routes', () => {
     await source.writeOverlay({ ...next, paused: false });
     expect((await source.overlay())?.paused).toBe(false);
   });
-});
+  it('a timestamp more than 5 s in the future is not fresh', async () => {
+    await writeState({ updatedAtMs: NOW + 6_000 });
+    const { app } = await build();
+    expect((await app.inject('/api/live')).json().quality).toBe('stale');
+    await writeState({ updatedAtMs: NOW + 4_000 });
+    expect((await app.inject('/api/live')).json().quality).toBe('fresh');
+  });
 
+  it('a stale agent without observer is shown OFFLINE, never RUNNING', async () => {
+    await writeState({ updatedAtMs: NOW - 120_000 });
+    const { app } = await build();
+    const body = (await app.inject('/api/live')).json();
+    expect(sample.agent.state).toBe('RUNNING');
+    expect(body.quality).toBe('stale');
+    expect(body.data.agent.state).toBe('OFFLINE');
+    expect(body.data.agent.lastError).toBe('STATE_STALE: last update 120 s ago');
+    expect(body.data.market).toEqual(sample.market);
+  });
+
+  it('an old observer sample turns stale', async () => {
+    let t = NOW;
+    const { deps } = fakeObserver({ intervalMs: 1_000_000 });
+    const { app } = await build({ observer: deps, now: () => t });
+    expect((await app.inject('/api/live')).json().quality).toBe('fresh');
+    t += 3_000_001;
+    expect((await app.inject('/api/live')).json().quality).toBe('stale');
+  });
+
+  it('a plausible but broken file counts as malformed', async () => {
+    const broken = { ...sample, updatedAtMs: NOW, counters: { ticks: 1 } };
+    await writeFile(path.join(dir, 'state.json'), JSON.stringify(broken));
+    const { app } = await build();
+    const body = (await app.inject('/api/live')).json();
+    expect(body.quality).toBe('unavailable');
+    expect(body.data.agent.lastError).toBe('STATE_FILE_MALFORMED');
+  });
+
+  it('defaultLiveDir honours BASIS_LIVE_DIR and defaults to data/live under the repo', () => {
+    expect(defaultLiveDir({ BASIS_LIVE_DIR: path.join(tmpdir(), 'x-live') })).toBe(path.resolve(tmpdir(), 'x-live'));
+    expect(defaultLiveDir({})).toBe(path.resolve('data/live'));
+  });
+});
